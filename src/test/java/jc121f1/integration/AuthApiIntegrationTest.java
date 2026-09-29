@@ -23,14 +23,7 @@ import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 import jc121f1.wbs.handlers.RootHandler;
 import jc121f1.wbs.handlers.auth.AuthAuthorizationHandler;
 import jc121f1.wbs.handlers.auth.AuthenticateHandler;
-import jc121f1.wbs.handlers.auth.CreateUserHandler;
-import jc121f1.wbs.handlers.auth.DeleteUserHandler;
-import jc121f1.wbs.handlers.auth.ExchangeServiceCredentialHandler;
-import jc121f1.wbs.handlers.auth.GenerateCredentialHandler;
-import jc121f1.wbs.handlers.auth.GetUserHandler;
-import jc121f1.wbs.handlers.auth.InvalidateCredentialHandler;
-import jc121f1.wbs.handlers.auth.LoginHandler;
-import jc121f1.wbs.handlers.auth.TransferOwnershipHandler;
+import jc121f1.wbs.handlers.auth.AuthHandlers;
 import jc121f1.services.authz.exceptions.PolicyConflictException;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.common.validation.RequestValidator;
@@ -65,14 +58,7 @@ class AuthApiIntegrationTest {
         Mockito.when(component.rootHandler()).thenReturn(new RootHandler());
         Mockito.when(component.authAuthorizationHandler())
                 .thenReturn(new AuthAuthorizationHandler(authenticate));
-        Mockito.when(component.createUserHandler()).thenReturn(new CreateUserHandler(service));
-        Mockito.when(component.getUserHandler()).thenReturn(new GetUserHandler(service));
-        Mockito.when(component.deleteUserHandler()).thenReturn(new DeleteUserHandler(service));
-        Mockito.when(component.loginHandler()).thenReturn(new LoginHandler(service));
-        Mockito.when(component.generateCredentialHandler()).thenReturn(new GenerateCredentialHandler(service));
-        Mockito.when(component.exchangeServiceCredentialHandler()).thenReturn(new ExchangeServiceCredentialHandler(service));
-        Mockito.when(component.invalidateCredentialHandler()).thenReturn(new InvalidateCredentialHandler(service));
-        Mockito.when(component.transferOwnershipHandler()).thenReturn(new TransferOwnershipHandler(service));
+        Mockito.when(component.authHandlers()).thenReturn(new AuthHandlers(service));
         Mockito.when(service.authenticate(Mockito.any())).thenAnswer(call -> {
             AuthenticateRequest request = call.getArgument(0);
             if (!"valid-token".equals(request.bearerToken())) {
