@@ -32,21 +32,9 @@ import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 import jc121f1.wbs.handlers.RootHandler;
 import jc121f1.wbs.handlers.auth.AuthAuthorizationHandler;
 import jc121f1.wbs.handlers.auth.AuthenticateHandler;
-import jc121f1.wbs.handlers.auth.CreateUserHandler;
-import jc121f1.wbs.handlers.auth.DeleteUserHandler;
-import jc121f1.wbs.handlers.auth.ExchangeServiceCredentialHandler;
-import jc121f1.wbs.handlers.auth.GenerateCredentialHandler;
-import jc121f1.wbs.handlers.auth.GetUserHandler;
-import jc121f1.wbs.handlers.auth.InvalidateCredentialHandler;
-import jc121f1.wbs.handlers.auth.LoginHandler;
-import jc121f1.wbs.handlers.auth.TransferOwnershipHandler;
+import jc121f1.wbs.handlers.auth.AuthHandlers;
 import jc121f1.wbs.handlers.authz.PolicyHandlers;
-import jc121f1.wbs.handlers.instance.CreateInstanceHandler;
-import jc121f1.wbs.handlers.instance.DeleteInstanceHandler;
-import jc121f1.wbs.handlers.instance.GetInstanceHandler;
-import jc121f1.wbs.handlers.instance.ListInstanceHandler;
-import jc121f1.wbs.handlers.instance.StartInstanceHandler;
-import jc121f1.wbs.handlers.instance.StopInstanceHandler;
+import jc121f1.wbs.handlers.instance.InstanceHandlers;
 import jc121f1.wbs.services.AuthWebService;
 import jc121f1.wbs.services.AuthzWebService;
 import jc121f1.wbs.services.InstanceWebService;
@@ -458,14 +446,7 @@ class AuthorizationLifecycleEndToEndTest {
         Mockito.when(component.rootHandler()).thenReturn(new RootHandler());
         var authenticate = new AuthenticateHandler(auth);
         Mockito.when(component.authAuthorizationHandler()).thenReturn(new AuthAuthorizationHandler(authenticate));
-        Mockito.when(component.createUserHandler()).thenReturn(new CreateUserHandler(auth));
-        Mockito.when(component.getUserHandler()).thenReturn(new GetUserHandler(auth));
-        Mockito.when(component.deleteUserHandler()).thenReturn(new DeleteUserHandler(auth));
-        Mockito.when(component.transferOwnershipHandler()).thenReturn(new TransferOwnershipHandler(auth));
-        Mockito.when(component.loginHandler()).thenReturn(new LoginHandler(auth));
-        Mockito.when(component.generateCredentialHandler()).thenReturn(new GenerateCredentialHandler(auth));
-        Mockito.when(component.exchangeServiceCredentialHandler()).thenReturn(new ExchangeServiceCredentialHandler(auth));
-        Mockito.when(component.invalidateCredentialHandler()).thenReturn(new InvalidateCredentialHandler(auth));
+        Mockito.when(component.authHandlers()).thenReturn(new AuthHandlers(auth));
         return component;
     }
 
@@ -484,12 +465,7 @@ class AuthorizationLifecycleEndToEndTest {
         Mockito.when(component.exceptionMapper()).thenReturn(new MiniCloudExceptionMapper());
         Mockito.when(component.rootHandler()).thenReturn(new RootHandler());
         Mockito.when(component.authenticateHandler()).thenReturn(new AuthenticateHandler(auth));
-        Mockito.when(component.createInstanceHandler()).thenReturn(new CreateInstanceHandler(service));
-        Mockito.when(component.getInstanceHandler()).thenReturn(new GetInstanceHandler(service));
-        Mockito.when(component.listInstanceHandler()).thenReturn(new ListInstanceHandler(service));
-        Mockito.when(component.startInstanceHandler()).thenReturn(new StartInstanceHandler(service));
-        Mockito.when(component.stopInstanceHandler()).thenReturn(new StopInstanceHandler(service));
-        Mockito.when(component.deleteInstanceHandler()).thenReturn(new DeleteInstanceHandler(service));
+        Mockito.when(component.instanceHandlers()).thenReturn(new InstanceHandlers(service));
         return component;
     }
 
