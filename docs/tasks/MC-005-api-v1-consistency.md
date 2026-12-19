@@ -6,7 +6,7 @@ priority: P0
 owner: coordinator
 assigned_to: "Automation Lab (idempotent-create slice only)"
 ecosystem: automation-lab
-approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-19 Human approved in chat assigning the idempotent instance create slice to Automation Lab, judged by pinned evaluator cases 1-17 in lab/evaluator."
+approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-19 Human approved in chat assigning the idempotent instance create slice to Automation Lab, judged by pinned evaluator cases 1-17 in lab/evaluator. 2026-12-19 Human approved in chat that the slice also maps a duplicate-name create to 409 (case 15)."
 depends_on: []
 files: [src/main/java/jc121f1/model/instance/**, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/common/store/nosql/**, src/main/java/jc121f1/wbs/handlers/instance/**, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/service/**, src/test/java/jc121f1/integration/**, src/test/java/jc121f1/common/store/nosql/**, src/test/java/jc121f1/model/**]
 branch: ""
@@ -70,6 +70,7 @@ Behaviour pinned by the evaluator (`IdempotentCreateApiTest` cases 1-15, `Idempo
 - Same account, token, name, cpu and memory as the instance holding the token: 200 with that instance (same id, current state); no new store record and no second backend create or start.
 - Same account and token with a different name, cpu or memory: 409 `ConflictError`, message `clientToken was already used with different parameters`; nothing created.
 - The token is reserved while its instance exists; after deletion, a create with it makes a new instance.
+- A create whose name is already in use returns 409 `ConflictError` (case 15). Today the real store path returns 500 because `DynamoDbInstanceStore` does not translate create conflicts; the slice fixes that mapping.
 - Concurrent creates with the same account, token and parameters make exactly one instance; all return 200 with its id.
 - Store: `Instance` gains `clientToken`; `DynamoDbInstanceStore` reserves `accountId + "#" + clientToken` atomically, like the unique name; `DynamoDbStore` skips a unique constraint whose key is null. Existing tokenless rows still list, update and delete unchanged.
 
