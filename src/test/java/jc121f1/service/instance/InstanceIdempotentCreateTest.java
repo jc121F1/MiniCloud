@@ -7,6 +7,7 @@ import jc121f1.model.auth.dao.Session;
 import jc121f1.model.authz.AuthorizationDecision;
 import jc121f1.model.authz.ResourceReference;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
@@ -18,11 +19,13 @@ import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.store.InstanceStore;
 import org.assertj.core.api.Assertions;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -165,6 +169,79 @@ class InstanceIdempotentCreateTest {
     }
 
     @Test
+    void aWaitingDuplicateReturnsTheCurrentStateOfTheHolder() throws Exception {
+        CreateInstanceRequest request = request("parallel", 2, 1024, "parallel-1");
+
+        ConcurrentCreates creates = createWhileAnotherIsInProgress(request, request);
+
+        Instance first = creates.first().get(5, TimeUnit.SECONDS);
+        Instance second = creates.second().get(5, TimeUnit.SECONDS);
+        Assertions.assertThat(second.id()).isEqualTo(first.id());
+        Assertions.assertThat(second.state()).isEqualTo(InstanceState.RUNNING);
+        Assertions.assertThat(second).isEqualTo(store.get(first.id()).join().orElseThrow());
+        Assertions.assertThat(backend.creates.get()).isEqualTo(1);
+    }
+
+    @Test
+    void aWaitingCreateIsNotRejectedForTheOtherRequestsNameConflict() throws Exception {
+        service.create(ALICE, request("taken", 1, 512, null));
+
+        ConcurrentCreates creates = createWhileAnotherIsInProgress(
+                request("taken", 1, 512, "shared"), request("free", 1, 512, "shared"));
+
+        Assertions.assertThatThrownBy(() -> creates.first().get(5, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(ConflictException.class);
+        Assertions.assertThat(creates.second().get(5, TimeUnit.SECONDS).name()).isEqualTo("free");
+        Assertions.assertThat(store.list().join()).extracting(Instance::name)
+                .containsExactlyInAnyOrder("taken", "free");
+    }
+
+    /** Holds the first create inside the store until the second one waits for it. */
+    private ConcurrentCreates createWhileAnotherIsInProgress(
+            CreateInstanceRequest first, CreateInstanceRequest second) throws Exception {
+        CountDownLatch storing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        store.beforeCreate = () -> {
+            store.beforeCreate = () -> { };
+            storing.countDown();
+            awaitUninterrupted(release);
+        };
+        CompletableFuture<Instance> firstResult = new CompletableFuture<>();
+        CompletableFuture<Instance> secondResult = new CompletableFuture<>();
+        Thread firstCaller = Thread.ofPlatform().daemon().start(() -> complete(firstResult, first));
+        Assertions.assertThat(storing.await(5, TimeUnit.SECONDS)).isTrue();
+        Thread secondCaller = Thread.ofPlatform().daemon().start(() -> complete(secondResult, second));
+        try {
+            Awaitility.await().atMost(Duration.ofSeconds(5))
+                    .until(() -> secondCaller.getState() == Thread.State.WAITING);
+        } finally {
+            release.countDown();
+        }
+        firstCaller.join(Duration.ofSeconds(5));
+        secondCaller.join(Duration.ofSeconds(5));
+        return new ConcurrentCreates(firstResult, secondResult);
+    }
+
+    private void complete(CompletableFuture<Instance> result, CreateInstanceRequest request) {
+        try {
+            result.complete(service.create(ALICE, request));
+        } catch (RuntimeException error) {
+            result.completeExceptionally(error);
+        }
+    }
+
+    private static void awaitUninterrupted(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private record ConcurrentCreates(CompletableFuture<Instance> first, CompletableFuture<Instance> second) {
+    }
+
+    @Test
     void nonStringAndMalformedTokensKeepTheExistingValidationShape() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         List<String> invalid = List.of("7", "\"\"", "\" retry-1\"", "\"a.b\"",
@@ -246,6 +323,7 @@ class InstanceIdempotentCreateTest {
         private final Map<String, Instance> byId = new ConcurrentHashMap<>();
         private final Map<String, String> idByName = new ConcurrentHashMap<>();
         private final Map<String, String> idByToken = new ConcurrentHashMap<>();
+        private volatile Runnable beforeCreate = () -> { };
 
         @Override
         public synchronized CompletableFuture<Optional<Instance>> get(String id) {
@@ -263,7 +341,12 @@ class InstanceIdempotentCreateTest {
         }
 
         @Override
-        public synchronized CompletableFuture<Instance> create(Instance item) {
+        public CompletableFuture<Instance> create(Instance item) {
+            beforeCreate.run();
+            return insert(item);
+        }
+
+        private synchronized CompletableFuture<Instance> insert(Instance item) {
             if (idByName.containsKey(item.name())) {
                 return CompletableFuture.failedFuture(new ConflictException("name is already in use"));
             }

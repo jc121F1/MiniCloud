@@ -65,7 +65,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
     private final Set<CompletableFuture<Void>> inFlightOperations = ConcurrentHashMap.newKeySet();
-    private final Map<String, CompletableFuture<Instance>> inFlightTokenCreates = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Void>> inFlightTokenCreates = new ConcurrentHashMap<>();
 
     public InstanceServiceImpl(Clock clock, ComputeBackend computeBackend, EventBus eventBus,
                                InstanceStore instanceStore, AuthorizationService authorizationService) {
@@ -245,24 +245,23 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             String clientToken
     ) {
         String tokenKey = caller.accountId() + "#" + clientToken;
-        CompletableFuture<Instance> attempt = new CompletableFuture<>();
-        CompletableFuture<Instance> concurrentAttempt = inFlightTokenCreates.putIfAbsent(tokenKey, attempt);
-        if (concurrentAttempt != null) {
-            try {
-                return matchClientTokenHolder(concurrentAttempt.join(), request);
-            } catch (CompletionException error) {
-                throw operationFailure(error);
+        CompletableFuture<Void> attempt = new CompletableFuture<>();
+        CompletableFuture<Void> concurrentAttempt = inFlightTokenCreates.putIfAbsent(tokenKey, attempt);
+        while (concurrentAttempt != null) {
+            // Wait for the other create to end, then read what it left: its instance may have changed
+            // state since, and its failure (such as a name conflict) says nothing about this request.
+            concurrentAttempt.join();
+            Optional<Instance> holder = instanceStore.getByClientToken(caller.accountId(), clientToken).join();
+            if (holder.isPresent()) {
+                return matchClientTokenHolder(holder.get(), request);
             }
+            concurrentAttempt = inFlightTokenCreates.putIfAbsent(tokenKey, attempt);
         }
         try {
-            Instance result = findOrCreateByClientToken(caller, request, clientToken);
-            attempt.complete(result);
-            return result;
-        } catch (RuntimeException | Error failure) {
-            attempt.completeExceptionally(failure);
-            throw failure;
+            return findOrCreateByClientToken(caller, request, clientToken);
         } finally {
             inFlightTokenCreates.remove(tokenKey, attempt);
+            attempt.complete(null);
         }
     }
 
