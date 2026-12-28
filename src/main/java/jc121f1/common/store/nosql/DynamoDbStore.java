@@ -48,6 +48,9 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
     private static final String UNIQUE_LOCK_RECORD_TYPE =
             "UNIQUE_LOCK";
 
+    private static final String UNIQUE_LOCK_TARGET_ID_ATTRIBUTE =
+            "__target_id";
+
     protected final DynamoDbAsyncClient dynamoDbAsyncClient;
 
     protected final DynamoDbAsyncTable<T> table;
@@ -227,15 +230,22 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
         );
 
         /*
-         * Create one lock for each unique constraint.
+         * Create one lock for each unique constraint. Absent keys (for
+         * example a legacy row without an idempotency token) have no lock.
          */
         for (UniqueConstraint<T> constraint
                 : definition.uniqueConstraints()) {
 
+            String key = constraint.extractOptionalKey(item);
+            if (key == null) {
+                continue;
+            }
+
             transactItems.add(
                     createUniqueLockItem(
                             constraint,
-                            constraint.extractKey(item)
+                            key,
+                            definition.extractId(item)
                     )
             );
         }
@@ -304,37 +314,42 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
                 : definition.uniqueConstraints()) {
 
             String previousValue =
-                    constraint.extractKey(previous);
+                    constraint.extractOptionalKey(previous);
 
             String updatedValue =
-                    constraint.extractKey(updated);
+                    constraint.extractOptionalKey(updated);
 
-            if (previousValue.equals(updatedValue)) {
+            if (Objects.equals(previousValue, updatedValue)) {
                 continue;
             }
 
             /*
-             * Release the old unique value.
+             * Release the old unique value, when there was one.
              */
-            transactItems.add(
-                    deleteUniqueLockItem(
-                            constraint,
-                            previousValue
-                    )
-            );
+            if (previousValue != null) {
+                transactItems.add(
+                        deleteUniqueLockItem(
+                                constraint,
+                                previousValue
+                        )
+                );
+            }
 
             /*
-             * Claim the new unique value.
+             * Claim the new unique value, when there is one.
              *
              * The conditional put guarantees that two
              * concurrent updates cannot claim the same value.
              */
-            transactItems.add(
-                    createUniqueLockItem(
-                            constraint,
-                            updatedValue
-                    )
-            );
+            if (updatedValue != null) {
+                transactItems.add(
+                        createUniqueLockItem(
+                                constraint,
+                                updatedValue,
+                                definition.extractId(updated)
+                        )
+                );
+            }
         }
 
         /*
@@ -406,10 +421,15 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
         for (UniqueConstraint<T> constraint
                 : definition.uniqueConstraints()) {
 
+            String key = constraint.extractOptionalKey(item);
+            if (key == null) {
+                continue;
+            }
+
             transactItems.add(
                     deleteUniqueLockItem(
                             constraint,
-                            constraint.extractKey(item)
+                            key
                     )
             );
         }
@@ -553,9 +573,38 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
                 .thenApply(_ -> List.copyOf(results));
     }
 
+    /**
+     * Resolves the item holding a unique value through its lock record. The
+     * reads are targeted and strongly consistent, so callers never need to
+     * scan the table or wait for a secondary index.
+     */
+    protected CompletableFuture<Optional<T>> findByUniqueConstraint(
+            String constraintName,
+            String value
+    ) {
+        Objects.requireNonNull(constraintName, "constraintName must not be null");
+        if (value == null) {
+            return CompletableFuture.completedFuture(Optional.empty());
+        }
+
+        String lockId = uniqueLockId(constraintName, value);
+        return dynamoDbAsyncClient.getItem(request -> request
+                        .tableName(definition.tableName())
+                        .key(Map.of(partitionKeyName, stringAttribute(lockId)))
+                        .consistentRead(true))
+                .thenCompose(response -> {
+                    AttributeValue targetId = response.item().get(UNIQUE_LOCK_TARGET_ID_ATTRIBUTE);
+                    if (targetId == null || targetId.s() == null) {
+                        return CompletableFuture.completedFuture(Optional.empty());
+                    }
+                    return get(targetId.s(), true);
+                });
+    }
+
     private TransactWriteItem createUniqueLockItem(
             UniqueConstraint<T> constraint,
-            String value
+            String value,
+            String targetId
     ) {
         String lockId =
                 uniqueLockId(
@@ -577,7 +626,10 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
                                                 RECORD_TYPE_ATTRIBUTE,
                                                 stringAttribute(
                                                         UNIQUE_LOCK_RECORD_TYPE
-                                                )
+                                                ),
+
+                                                UNIQUE_LOCK_TARGET_ID_ATTRIBUTE,
+                                                stringAttribute(targetId)
                                         )
                                 )
                                 .conditionExpression(

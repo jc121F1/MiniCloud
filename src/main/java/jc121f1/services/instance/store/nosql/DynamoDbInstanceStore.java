@@ -25,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Singleton
@@ -32,6 +33,7 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
 
     public static final String INSTANCE_GSI = "InstanceNameIndex";
     private static final String TABLE_NAME = "MiniCloudInstanceStore";
+    private static final String CLIENT_TOKEN_CONSTRAINT = "clientToken";
 
     @Inject
     public DynamoDbInstanceStore(final DynamoDbAsyncClient dynamoDbClient) {
@@ -56,9 +58,40 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 tableName,
                 TableSchema.fromImmutableClass(Instance.class),
                 Instance::id,
-                List.of(new UniqueConstraint<>("name", Instance::name)),
+                List.of(new UniqueConstraint<>("name", Instance::name),
+                        new UniqueConstraint<>(CLIENT_TOKEN_CONSTRAINT,
+                                DynamoDbInstanceStore::clientTokenKey)),
                 List.of(new GlobalSecondaryIndexDefinition(INSTANCE_GSI, ProjectionType.ALL))
         );
+    }
+
+    private static String clientTokenKey(Instance instance) {
+        return instance.clientToken() == null
+                ? null
+                : instance.accountId() + "#" + instance.clientToken();
+    }
+
+    @Override
+    public CompletableFuture<Instance> create(Instance instance) {
+        return createWithConflictRetry(instance, 0);
+    }
+
+    private CompletableFuture<Instance> createWithConflictRetry(Instance instance, int attempt) {
+        return super.create(instance).handle((ignored, error) -> {
+            if (error == null) {
+                return CompletableFuture.completedFuture(instance);
+            }
+            Throwable cause = unwrap(error);
+            if (attempt < 20 && cause instanceof TransactionCanceledException canceled
+                    && canceled.cancellationReasons().stream()
+                    .anyMatch(reason -> "TransactionConflict".equals(reason.code()))) {
+                // Another create is still committing; retry until its conditional lock is visible.
+                return CompletableFuture.supplyAsync(() -> null,
+                                CompletableFuture.delayedExecutor(10L * (attempt + 1), TimeUnit.MILLISECONDS))
+                        .thenCompose(ignoredRetry -> createWithConflictRetry(instance, attempt + 1));
+            }
+            throw mutationFailure(error);
+        }).thenCompose(future -> future);
     }
 
     @Override
@@ -117,5 +150,15 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                     }
                     return instances.stream().findFirst();
                 });
+    }
+
+    @Override
+    public CompletableFuture<Optional<Instance>> getByClientToken(String accountId, String clientToken) {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(clientToken, "clientToken");
+        return findByUniqueConstraint(CLIENT_TOKEN_CONSTRAINT, accountId + "#" + clientToken)
+                .thenApply(instance -> instance.filter(holder ->
+                        Objects.equals(accountId, holder.accountId())
+                                && Objects.equals(clientToken, holder.clientToken())));
     }
 }

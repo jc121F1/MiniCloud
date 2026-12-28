@@ -20,4 +20,7 @@ public interface InstanceStore extends GenericStore<Instance> {
     CompletableFuture<Void> delete(Instance instance);
 
     CompletableFuture<Optional<Instance>> getByName(String instanceId);
+
+    /** Finds the instance currently holding an account-scoped idempotency token. */
+    CompletableFuture<Optional<Instance>> getByClientToken(String accountId, String clientToken);
 }

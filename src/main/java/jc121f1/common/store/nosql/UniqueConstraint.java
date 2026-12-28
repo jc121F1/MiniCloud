@@ -19,14 +19,31 @@ public record UniqueConstraint<T>(
         }
     }
 
-    public String extractKey(T item) {
+    /**
+     * Extracts a key that may be absent. A null key means the item does not
+     * participate in this constraint, so no lock is written for it.
+     */
+    public String extractOptionalKey(T item) {
         Objects.requireNonNull(item, "item must not be null");
 
         String key = keyExtractor.apply(item);
 
-        if (key == null || key.isBlank()) {
+        if (key != null && key.isBlank()) {
             throw new IllegalArgumentException(
-                    "Unique key for constraint '%s' must not be null or blank"
+                    "Unique key for constraint '%s' must not be blank"
+                            .formatted(name)
+            );
+        }
+
+        return key;
+    }
+
+    public String extractKey(T item) {
+        String key = extractOptionalKey(item);
+
+        if (key == null) {
+            throw new IllegalArgumentException(
+                    "Unique key for constraint '%s' must not be null"
                             .formatted(name)
             );
         }

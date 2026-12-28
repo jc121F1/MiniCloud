@@ -1,0 +1,323 @@
+package jc121f1.service.instance;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jc121f1.annotations.MiniCloudTest;
+import jc121f1.model.auth.dao.AuthenticatedSession;
+import jc121f1.model.auth.dao.Session;
+import jc121f1.model.authz.AuthorizationDecision;
+import jc121f1.model.authz.ResourceReference;
+import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.api.request.CreateInstanceRequest;
+import jc121f1.model.instance.api.request.DeleteInstanceRequest;
+import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.authz.AuthorizationService;
+import jc121f1.services.instance.InstanceServiceImpl;
+import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.events.SimpleEventBus;
+import jc121f1.services.instance.exceptions.ConflictException;
+import jc121f1.services.instance.exceptions.ValidationException;
+import jc121f1.services.instance.store.InstanceStore;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+
+@MiniCloudTest
+class InstanceIdempotentCreateTest {
+    private static final String CONFLICT_MESSAGE = "clientToken was already used with different parameters";
+    private static final AuthenticatedSession ALICE =
+            new AuthenticatedSession("a-alice", "u-alice", Session.SubjectType.USER);
+    private static final AuthenticatedSession BOB =
+            new AuthenticatedSession("a-bob", "u-bob", Session.SubjectType.USER);
+
+    private InMemoryInstanceStore store;
+    private CountingComputeBackend backend;
+    private InstanceServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        store = new InMemoryInstanceStore();
+        backend = new CountingComputeBackend();
+        service = new InstanceServiceImpl(Clock.systemUTC(), backend, new SimpleEventBus(Runnable::run),
+                store, new AllowAllAuthorization());
+        service.initialize();
+    }
+
+    @AfterEach
+    void tearDown() {
+        service.close();
+    }
+
+    @Test
+    void tokenlessCreatesKeepCreatingNewInstances() {
+        Instance first = service.create(ALICE, request("plain-one", 1, 512, null));
+        Instance second = service.create(ALICE, request("plain-two", 1, 512, null));
+
+        Assertions.assertThat(first.id()).isNotEqualTo(second.id());
+        Assertions.assertThat(store.list().join()).hasSize(2);
+        Assertions.assertThat(backend.creates.get()).isEqualTo(2);
+    }
+
+    @Test
+    void sameTokenAndParametersReturnTheHoldingInstanceWithoutBackendWork() {
+        CreateInstanceRequest request = request("retry", 2, 1024, "retry-1");
+        Instance first = service.create(ALICE, request);
+
+        Instance repeated = service.create(ALICE, request);
+
+        Assertions.assertThat(repeated.id()).isEqualTo(first.id());
+        Assertions.assertThat(repeated.name()).isEqualTo("retry");
+        Assertions.assertThat(store.list().join()).containsExactly(repeated);
+        Assertions.assertThat(backend.creates.get()).isEqualTo(1);
+        Assertions.assertThat(backend.starts.get()).isEqualTo(1);
+    }
+
+    @Test
+    void sameTokenWithDifferentParametersConflictsWithoutCreating() {
+        Instance first = service.create(ALICE, request("retry", 2, 1024, "retry-1"));
+
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, request("retry", 4, 1024, "retry-1")))
+                .isInstanceOf(ConflictException.class).hasMessage(CONFLICT_MESSAGE);
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, request("other", 2, 1024, "retry-1")))
+                .isInstanceOf(ConflictException.class).hasMessage(CONFLICT_MESSAGE);
+        Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(first.id());
+        Assertions.assertThat(backend.creates.get()).isEqualTo(1);
+    }
+
+    @Test
+    void tokensAreScopedToTheCallingAccount() {
+        Instance alice = service.create(ALICE, request("alice", 1, 512, "shared"));
+        Instance bob = service.create(BOB, request("bob", 1, 512, "shared"));
+
+        Assertions.assertThat(bob.id()).isNotEqualTo(alice.id());
+        Assertions.assertThat(store.list().join()).hasSize(2);
+        Assertions.assertThat(backend.creates.get()).isEqualTo(2);
+    }
+
+    @Test
+    void deletingTheHolderReleasesItsToken() {
+        CreateInstanceRequest request = request("retry", 1, 512, "retry-1");
+        Instance first = service.create(ALICE, request);
+
+        service.delete(ALICE, DeleteInstanceRequest.builder().instanceId(first.id()).build());
+        Instance recreated = service.create(ALICE, request);
+
+        Assertions.assertThat(recreated.id()).isNotEqualTo(first.id());
+        Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(recreated.id());
+        Assertions.assertThat(backend.creates.get()).isEqualTo(2);
+    }
+
+    @Test
+    void aFreshTokenCannotBypassAnExistingNameConflict() {
+        Instance first = service.create(ALICE, request("taken", 1, 512, "retry-1"));
+
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, request("taken", 1, 512, "retry-2")))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("taken")
+                .hasMessageNotContaining(CONFLICT_MESSAGE);
+        Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(first.id());
+        Assertions.assertThat(backend.creates.get()).isEqualTo(1);
+    }
+
+    @Test
+    void parallelCreatesWithOneTokenMakeExactlyOneInstance() throws Exception {
+        CreateInstanceRequest request = request("parallel", 2, 1024, "parallel-1");
+        int callers = 8;
+        CountDownLatch gate = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(callers);
+        try {
+            List<Future<Instance>> futures = new ArrayList<>();
+            for (int index = 0; index < callers; index++) {
+                futures.add(pool.submit(() -> {
+                    gate.await();
+                    return service.create(ALICE, request);
+                }));
+            }
+            gate.countDown();
+
+            List<Instance> results = new ArrayList<>();
+            for (Future<Instance> future : futures) {
+                results.add(future.get());
+            }
+
+            Assertions.assertThat(results).extracting(Instance::id).containsOnly(results.getFirst().id());
+            Assertions.assertThat(store.list().join()).extracting(Instance::id)
+                    .containsExactly(results.getFirst().id());
+            Assertions.assertThat(backend.creates.get()).isEqualTo(1);
+            Assertions.assertThat(backend.starts.get()).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void nonStringAndMalformedTokensKeepTheExistingValidationShape() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        List<String> invalid = List.of("7", "\"\"", "\" retry-1\"", "\"a.b\"",
+                "\"" + "a".repeat(65) + "\"");
+
+        for (String tokenJson : invalid) {
+            CreateInstanceRequest request = mapper.readValue("""
+                    {"name":"invalid","cpu":1,"memory":512,"clientToken":%s}
+                    """.formatted(tokenJson), CreateInstanceRequest.class);
+
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, request))
+                    .isInstanceOfSatisfying(ValidationException.class, error ->
+                            Assertions.assertThat(error.violations())
+                                    .extracting(violation -> violation.field() + "/" + violation.code())
+                                    .containsExactly("clientToken/invalid_format"));
+        }
+        Assertions.assertThat(store.list().join()).isEmpty();
+        Assertions.assertThat(backend.creates.get()).isZero();
+    }
+
+    private static CreateInstanceRequest request(String name, int cpu, int memory, String token) {
+        return CreateInstanceRequest.builder().name(name).cpu(cpu).memory(memory).clientToken(token).build();
+    }
+
+    private static final class AllowAllAuthorization implements AuthorizationService {
+        @Override
+        public AuthorizationDecision evaluate(
+                AuthenticatedSession principal, String action, ResourceReference resource) {
+            return new AuthorizationDecision(AuthorizationDecision.Outcome.ALLOW,
+                    AuthorizationDecision.Reason.POLICY_ALLOW, List.of());
+        }
+
+        @Override
+        public void authorize(AuthenticatedSession principal, String action, ResourceReference resource) {
+        }
+    }
+
+    private static final class CountingComputeBackend implements ComputeBackend {
+        private final AtomicInteger creates = new AtomicInteger();
+        private final AtomicInteger starts = new AtomicInteger();
+
+        @Override
+        public void initialize() {
+        }
+
+        @Override
+        public CompletableFuture<Void> create(Instance instance) {
+            creates.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Void> start(Instance instance) {
+            starts.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Void> stop(Instance instance) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Void> delete(Instance instance) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public Map<String, ComputeStatus> describeStatuses(List<Instance> instances) {
+            return instances.stream().collect(Collectors.toMap(Instance::id, ignored -> ComputeStatus.RUNNING));
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static final class InMemoryInstanceStore implements InstanceStore {
+        private final Map<String, Instance> byId = new ConcurrentHashMap<>();
+        private final Map<String, String> idByName = new ConcurrentHashMap<>();
+        private final Map<String, String> idByToken = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized CompletableFuture<Optional<Instance>> get(String id) {
+            return CompletableFuture.completedFuture(Optional.ofNullable(byId.get(id)));
+        }
+
+        @Override
+        public CompletableFuture<Optional<Instance>> get(String id, boolean consistentRead) {
+            return get(id);
+        }
+
+        @Override
+        public CompletableFuture<List<Instance>> list() {
+            return CompletableFuture.completedFuture(List.copyOf(byId.values()));
+        }
+
+        @Override
+        public synchronized CompletableFuture<Instance> create(Instance item) {
+            if (idByName.containsKey(item.name())) {
+                return CompletableFuture.failedFuture(new ConflictException("name is already in use"));
+            }
+            String tokenKey = tokenKey(item);
+            if (tokenKey != null && idByToken.containsKey(tokenKey)) {
+                return CompletableFuture.failedFuture(new ConflictException("token is already in use"));
+            }
+            byId.put(item.id(), item);
+            idByName.put(item.name(), item.id());
+            if (tokenKey != null) {
+                idByToken.put(tokenKey, item.id());
+            }
+            return CompletableFuture.completedFuture(item);
+        }
+
+        @Override
+        public synchronized CompletableFuture<Instance> update(Instance previous, Instance updated) {
+            Instance current = byId.get(previous.id());
+            if (current == null) {
+                return CompletableFuture.failedFuture(new ConflictException("instance changed concurrently"));
+            }
+            long revision = current.revision() == null ? 1 : current.revision() + 1;
+            Instance versioned = updated.toBuilder().revision(revision).build();
+            byId.put(versioned.id(), versioned);
+            return CompletableFuture.completedFuture(versioned);
+        }
+
+        @Override
+        public synchronized CompletableFuture<Void> delete(Instance instance) {
+            Instance current = byId.remove(instance.id());
+            if (current == null) {
+                return CompletableFuture.failedFuture(new ConflictException("instance changed concurrently"));
+            }
+            idByName.remove(current.name(), current.id());
+            String tokenKey = tokenKey(current);
+            if (tokenKey != null) {
+                idByToken.remove(tokenKey, current.id());
+            }
+            return CompletableFuture.completedFuture(null);
+        }
+
+        @Override
+        public CompletableFuture<Optional<Instance>> getByName(String name) {
+            return CompletableFuture.completedFuture(Optional.ofNullable(idByName.get(name)).map(byId::get));
+        }
+
+        @Override
+        public CompletableFuture<Optional<Instance>> getByClientToken(String accountId, String clientToken) {
+            String key = accountId + "#" + clientToken;
+            return CompletableFuture.completedFuture(Optional.ofNullable(idByToken.get(key)).map(byId::get));
+        }
+
+        private static String tokenKey(Instance instance) {
+            return instance.clientToken() == null ? null : instance.accountId() + "#" + instance.clientToken();
+        }
+    }
+}
