@@ -278,20 +278,24 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         Instance created = buildInstance(caller, request, clientToken);
         Instance returned = created.toBuilder().build();
         try {
-            persistAndStart(created);
+            instanceStore.create(created).join();
         } catch (RuntimeException error) {
             // A concurrent create may have won the token (or the name) race.
             Instance concurrentHolder = instanceStore.getByClientToken(caller.accountId(), clientToken)
                     .join().orElse(null);
-            if (concurrentHolder != null) {
+            if (concurrentHolder == null) {
+                RuntimeException cause = operationFailure(error);
+                if (cause instanceof ConflictException) {
+                    throw new ConflictException("An instance with name '" + request.name() + "' already exists");
+                }
+                throw cause;
+            }
+            if (!concurrentHolder.id().equals(created.id())) {
                 return matchClientTokenHolder(concurrentHolder, request);
             }
-            RuntimeException cause = operationFailure(error);
-            if (cause instanceof ConflictException) {
-                throw new ConflictException("An instance with name '" + request.name() + "' already exists");
-            }
-            throw cause;
+            // This create was stored although its response was lost, so it still has to start.
         }
+        start(created);
         return returned;
     }
 
@@ -334,6 +338,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     private void persistAndStart(Instance createdInstance) {
         instanceStore.create(createdInstance).join();
+        start(createdInstance);
+    }
+
+    private void start(Instance createdInstance) {
         observeOperation(createdInstance, invokeBackend(() -> createInstance(createdInstance))
                 .thenCompose(ignored -> computeBackend.start(createdInstance)), InstanceState.RUNNING);
     }

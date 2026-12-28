@@ -24,7 +24,7 @@ import java.time.Instant;
 public record Instance(@OpenApiRequired String name,
                        @OpenApiRequired int cpu,
                        @OpenApiRequired int memory,
-                       String clientToken,
+                       @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
                        @JsonIgnore @OpenApiIgnore String accountId,
                        @JsonIgnore @OpenApiIgnore Long revision,

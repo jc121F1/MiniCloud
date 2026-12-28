@@ -196,6 +196,40 @@ class InstanceIdempotentCreateTest {
                 .containsExactlyInAnyOrder("taken", "free");
     }
 
+    @Test
+    void aStoredCreateWhoseResponseIsLostStillStarts() {
+        store.loseNextResponse = true;
+
+        Instance created = service.create(ALICE, request("lost", 1, 512, "lost-1"));
+
+        Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(created.id());
+        Assertions.assertThat(store.get(created.id()).join().orElseThrow().state()).isEqualTo(InstanceState.RUNNING);
+        Assertions.assertThat(backend.starts.get()).isEqualTo(1);
+    }
+
+    @Test
+    void losingTheRaceToAnotherProcessReturnsItsInstance() {
+        CreateInstanceRequest request = request("raced", 1, 512, "raced-1");
+        Instance other = Instance.builder().id("i-other").accountId(ALICE.accountId()).name("raced").cpu(1)
+                .memory(512).state(InstanceState.RUNNING).clientToken("raced-1").build();
+        store.beforeCreate = () -> {
+            store.beforeCreate = () -> { };
+            store.insert(other);
+        };
+
+        Assertions.assertThat(service.create(ALICE, request).id()).isEqualTo("i-other");
+        Assertions.assertThat(backend.creates.get()).isZero();
+    }
+
+    @Test
+    void theTokenStaysOutOfResponses() throws Exception {
+        Instance created = service.create(ALICE, request("hidden", 1, 512, "secret-token"));
+
+        Assertions.assertThat(created.clientToken()).isEqualTo("secret-token");
+        Assertions.assertThat(new ObjectMapper().findAndRegisterModules().writeValueAsString(created))
+                .contains("hidden").doesNotContain("clientToken", "secret-token");
+    }
+
     /** Holds the first create inside the store until the second one waits for it. */
     private ConcurrentCreates createWhileAnotherIsInProgress(
             CreateInstanceRequest first, CreateInstanceRequest second) throws Exception {
@@ -324,6 +358,7 @@ class InstanceIdempotentCreateTest {
         private final Map<String, String> idByName = new ConcurrentHashMap<>();
         private final Map<String, String> idByToken = new ConcurrentHashMap<>();
         private volatile Runnable beforeCreate = () -> { };
+        private volatile boolean loseNextResponse;
 
         @Override
         public synchronized CompletableFuture<Optional<Instance>> get(String id) {
@@ -343,7 +378,12 @@ class InstanceIdempotentCreateTest {
         @Override
         public CompletableFuture<Instance> create(Instance item) {
             beforeCreate.run();
-            return insert(item);
+            CompletableFuture<Instance> inserted = insert(item);
+            if (loseNextResponse) {
+                loseNextResponse = false;
+                return CompletableFuture.failedFuture(new IllegalStateException("response lost"));
+            }
+            return inserted;
         }
 
         private synchronized CompletableFuture<Instance> insert(Instance item) {
