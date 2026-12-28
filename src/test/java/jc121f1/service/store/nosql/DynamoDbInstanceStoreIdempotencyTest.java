@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 @MiniCloudTest
@@ -116,6 +117,75 @@ class DynamoDbInstanceStoreIdempotencyTest {
 
         Assertions.assertThatThrownBy(() -> store.create(instance(TOKEN)).join())
                 .hasCauseInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void aFreshTokenOnlyConflictingOnTheNameLockReturnsTheConflictWithoutWaiting() {
+        TransactionCanceledException canceled = TransactionCanceledException.builder()
+                .message("Transaction cancelled")
+                .cancellationReasons(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("TransactionConflict").build(),
+                        CancellationReason.builder().code("None").build())
+                .build();
+        Mockito.when(client.transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class)))
+                .thenReturn(CompletableFuture.failedFuture(canceled));
+
+        long startedAt = System.nanoTime();
+        Assertions.assertThatThrownBy(() -> store.create(instance("retry-2")).join())
+                .hasCauseInstanceOf(ConflictException.class);
+        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
+
+        // A different-token create must not wait for the competing name reservation.
+        Assertions.assertThat(elapsedMillis).isLessThan(1000L);
+        Mockito.verify(client, Mockito.times(1))
+                .transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class));
+    }
+
+    @Test
+    void aTokenLockConflictRetriesOnceTheCompetingCreateCommitted() {
+        TransactionCanceledException conflict = TransactionCanceledException.builder()
+                .message("Transaction cancelled")
+                .cancellationReasons(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("TransactionConflict").build(),
+                        CancellationReason.builder().code("TransactionConflict").build())
+                .build();
+        Mockito.when(client.transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class)))
+                .thenReturn(CompletableFuture.failedFuture(conflict))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        Instance instance = instance(TOKEN);
+
+        Assertions.assertThat(store.create(instance).join()).isEqualTo(instance);
+        Mockito.verify(client, Mockito.times(2))
+                .transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class));
+    }
+
+    @Test
+    void aTokenLockConflictAfterTheCompetingCommitBecomesAConflict() {
+        TransactionCanceledException conflict = TransactionCanceledException.builder()
+                .message("Transaction cancelled")
+                .cancellationReasons(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("TransactionConflict").build())
+                .build();
+        TransactionCanceledException alreadyReserved = TransactionCanceledException.builder()
+                .message("Transaction cancelled")
+                .cancellationReasons(
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("None").build(),
+                        CancellationReason.builder().code("ConditionalCheckFailed").build())
+                .build();
+        Mockito.when(client.transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class)))
+                .thenReturn(CompletableFuture.failedFuture(conflict))
+                .thenReturn(CompletableFuture.failedFuture(alreadyReserved));
+
+        Assertions.assertThatThrownBy(() -> store.create(instance(TOKEN)).join())
+                .hasCauseInstanceOf(ConflictException.class);
+        Mockito.verify(client, Mockito.times(2))
+                .transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class));
     }
 
     private Instance instance(String clientToken) {

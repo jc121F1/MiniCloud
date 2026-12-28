@@ -673,7 +673,7 @@ public abstract class DynamoDbStore<T> implements GenericStore<T> {
                 .build();
     }
 
-    private String uniqueLockId(
+    protected String uniqueLockId(
             String constraintName,
             String value
     ) {
