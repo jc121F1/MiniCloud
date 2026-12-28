@@ -65,6 +65,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
     private final Set<CompletableFuture<Void>> inFlightOperations = ConcurrentHashMap.newKeySet();
+    private final Map<String, CompletableFuture<Void>> inFlightTokenCreates = new ConcurrentHashMap<>();
 
     public InstanceServiceImpl(Clock clock, ComputeBackend computeBackend, EventBus eventBus,
                                InstanceStore instanceStore, AuthorizationService authorizationService) {
@@ -232,27 +233,117 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireOpen();
         authorizationService.authorize(caller, InstanceAction.CREATE, accountResource(caller.accountId()));
         validateRequest(request);
-        String instanceId;
-        Instance createdInstance;
+        if (request.clientToken() == null) {
+            return createNewInstance(caller, request, null);
+        }
+        return createWithClientToken(caller, request, request.clientToken());
+    }
 
-        instanceId = "i-" + UUID.randomUUID();
-        createdInstance = Instance.builder()
+    private Instance createWithClientToken(
+            AuthenticatedSession caller,
+            CreateInstanceRequest request,
+            String clientToken
+    ) {
+        String tokenKey = caller.accountId() + "#" + clientToken;
+        CompletableFuture<Void> attempt = new CompletableFuture<>();
+        CompletableFuture<Void> concurrentAttempt = inFlightTokenCreates.putIfAbsent(tokenKey, attempt);
+        while (concurrentAttempt != null) {
+            // Wait for the other create to end, then read what it left: its instance may have changed
+            // state since, and its failure (such as a name conflict) says nothing about this request.
+            concurrentAttempt.join();
+            Optional<Instance> holder = instanceStore.getByClientToken(caller.accountId(), clientToken).join();
+            if (holder.isPresent()) {
+                return matchClientTokenHolder(holder.get(), request);
+            }
+            concurrentAttempt = inFlightTokenCreates.putIfAbsent(tokenKey, attempt);
+        }
+        try {
+            return findOrCreateByClientToken(caller, request, clientToken);
+        } finally {
+            inFlightTokenCreates.remove(tokenKey, attempt);
+            attempt.complete(null);
+        }
+    }
+
+    private Instance findOrCreateByClientToken(
+            AuthenticatedSession caller,
+            CreateInstanceRequest request,
+            String clientToken
+    ) {
+        Instance holder = instanceStore.getByClientToken(caller.accountId(), clientToken).join().orElse(null);
+        if (holder != null) {
+            return matchClientTokenHolder(holder, request);
+        }
+
+        Instance created = buildInstance(caller, request, clientToken);
+        Instance returned = created.toBuilder().build();
+        try {
+            instanceStore.create(created).join();
+        } catch (RuntimeException error) {
+            // A concurrent create may have won the token (or the name) race.
+            Instance concurrentHolder = instanceStore.getByClientToken(caller.accountId(), clientToken)
+                    .join().orElse(null);
+            if (concurrentHolder == null) {
+                RuntimeException cause = operationFailure(error);
+                if (cause instanceof ConflictException) {
+                    throw new ConflictException("An instance with name '" + request.name() + "' already exists");
+                }
+                throw cause;
+            }
+            if (!concurrentHolder.id().equals(created.id())) {
+                return matchClientTokenHolder(concurrentHolder, request);
+            }
+            // This create was stored although its response was lost, so it still has to start.
+        }
+        start(created);
+        return returned;
+    }
+
+    private Instance matchClientTokenHolder(Instance holder, CreateInstanceRequest request) {
+        if (!Objects.equals(holder.name(), request.name())
+                || holder.cpu() != request.cpu()
+                || holder.memory() != request.memory()) {
+            throw new ConflictException("clientToken was already used with different parameters");
+        }
+        return holder.copyOf();
+    }
+
+    private Instance createNewInstance(
+            AuthenticatedSession caller,
+            CreateInstanceRequest request,
+            String clientToken
+    ) {
+        Instance created = buildInstance(caller, request, clientToken);
+        Instance returned = created.toBuilder().build();
+        persistAndStart(created);
+        return returned;
+    }
+
+    private Instance buildInstance(
+            AuthenticatedSession caller,
+            CreateInstanceRequest request,
+            String clientToken
+    ) {
+        return Instance.builder()
                 .cpu(request.cpu())
                 .name(request.name())
                 .memory(request.memory())
-                .id(instanceId)
+                .clientToken(clientToken)
+                .id("i-" + UUID.randomUUID())
                 .accountId(caller.accountId())
                 .state(InstanceState.STARTING)
                 .createdAt(clock.instant())
                 .build();
+    }
 
-        Instance returnedInstance = createdInstance.toBuilder().build();
-
+    private void persistAndStart(Instance createdInstance) {
         instanceStore.create(createdInstance).join();
+        start(createdInstance);
+    }
+
+    private void start(Instance createdInstance) {
         observeOperation(createdInstance, invokeBackend(() -> createInstance(createdInstance))
                 .thenCompose(ignored -> computeBackend.start(createdInstance)), InstanceState.RUNNING);
-
-        return returnedInstance;
     }
 
     @Override
