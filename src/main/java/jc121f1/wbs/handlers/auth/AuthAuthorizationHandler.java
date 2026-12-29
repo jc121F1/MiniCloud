@@ -22,7 +22,7 @@ public class AuthAuthorizationHandler implements jc121f1.wbs.handlers.BaseHandle
                 .map(AuthOperation.class::cast)
                 .findFirst().orElse(AuthOperation.PUBLIC);
         if (operation == AuthOperation.CREATE_USER) {
-            if (ctx.bodyAsClass(CreateUserRequest.class).accountId() != null) {
+            if (AuthRequestBody.read(ctx, CreateUserRequest.class).accountId() != null) {
                 authenticateHandler.handle(ctx);
             }
         } else if (operation != AuthOperation.PUBLIC) {
