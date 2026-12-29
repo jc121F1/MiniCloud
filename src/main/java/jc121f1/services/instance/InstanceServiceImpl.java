@@ -17,6 +17,7 @@ import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
 import jc121f1.services.instance.compute.ImageResolver;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
@@ -309,6 +310,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                         .join().orElse(null);
                 if (concurrentHolder == null) {
                     RuntimeException cause = operationFailure(error);
+                    if (cause instanceof ConflictException && request.containerPort() != null) {
+                        throw new ConflictException("Instance name or host port is already in use");
+                    }
                     if (cause instanceof ConflictException) {
                         throw new ConflictException("An instance with name '" + request.name() + "' already exists");
                     }
@@ -333,6 +337,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 || !Objects.equals(holder.command(), request.command())
                 || !holder.args().equals(request.args())
                 || !holder.env().equals(request.env())
+                || !Objects.equals(holder.containerPort(), request.containerPort())
+                || !Objects.equals(holder.hostPort(), request.hostPort())
                 || !Objects.equals(Boolean.TRUE.equals(holder.imageExplicit()) ? holder.image() : null, request.image())) {
             throw new ConflictException("clientToken was already used with different parameters");
         }
@@ -367,6 +373,13 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             throw new ValidationException("Backend does not support image selection");
         }
         requireOpen(); // A slow pull can outlive a shutdown.
+        Integer assignedPort = null;
+        if (request.containerPort() != null) {
+            if (!(computeBackend instanceof PortAllocator allocator)) {
+                throw new ValidationException("Backend does not support port publishing");
+            }
+            assignedPort = allocator.selectHostPort(request.hostPort());
+        }
         return Instance.builder()
                 .image(image)
                 // Missing marker identifies historical rows. False records an omitted image even if the default moves.
@@ -375,6 +388,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 .command(request.command())
                 .args(request.args())
                 .env(request.env())
+                .containerPort(request.containerPort())
+                .hostPort(request.hostPort())
+                .assignedHostPort(assignedPort)
                 .cpu(request.cpu())
                 .name(request.name())
                 .memory(request.memory())
@@ -389,7 +405,14 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private void persistAndStart(Instance createdInstance) {
         activity.enter(createdInstance.id());
         try {
-            instanceStore.create(createdInstance).join();
+            try {
+                instanceStore.create(createdInstance).join();
+            } catch (CompletionException failure) {
+                if (createdInstance.containerPort() != null && operationFailure(failure) instanceof ConflictException) {
+                    throw new ConflictException("Instance name or host port is already in use");
+                }
+                throw failure;
+            }
             start(createdInstance);
         } finally {
             activity.leave(createdInstance.id());
@@ -397,11 +420,33 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void start(Instance createdInstance) {
-        observeOperation(createdInstance, () -> createInstance(createdInstance)
-                .thenCompose(ignored -> {
+        Supplier<CompletableFuture<Void>> launch = () -> createInstance(createdInstance).thenCompose(ignored -> {
+            requireOpen();
+            return computeBackend.start(createdInstance);
+        });
+        if (createdInstance.containerPort() == null) {
+            observeOperation(createdInstance, launch, InstanceState.RUNNING);
+            return;
+        }
+        // Docker binds on start. Do not acknowledge a published endpoint before learning the bind outcome.
+        try {
+            trackOperation(createdInstance, () -> invokeBackend(launch).handle((ignored, failure) -> {
+                if (failure != null && operationFailure(failure) instanceof PortAllocator.BindConflict) {
                     requireOpen();
-                    return computeBackend.start(createdInstance);
-                }), InstanceState.RUNNING);
+                    // Reserve cleanup conditionally before touching the newly created container. A failed
+                    // cleanup leaves DELETING, so restart can finish releasing all three unique locks.
+                    return instanceStore.update(createdInstance, createdInstance.toBuilder()
+                                    .state(InstanceState.DELETING).build())
+                            .thenCompose(reserved -> deleteReservedInstance(reserved, false))
+                            .thenRun(() -> { throw new ConflictException("Host port is already in use"); });
+                }
+                CompletableFuture<Void> result = failure == null ? CompletableFuture.completedFuture(null)
+                        : CompletableFuture.failedFuture(failure);
+                return observeOperation(createdInstance, result, InstanceState.RUNNING, false);
+            }).thenCompose(result -> result)).join();
+        } catch (CompletionException error) {
+            throw operationFailure(error);
+        }
     }
 
     @Override

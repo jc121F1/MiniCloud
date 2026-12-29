@@ -65,7 +65,9 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 Instance::id,
                 List.of(new UniqueConstraint<>("name", Instance::name),
                         new UniqueConstraint<>(CLIENT_TOKEN_CONSTRAINT,
-                                DynamoDbInstanceStore::clientTokenKey)),
+                                DynamoDbInstanceStore::clientTokenKey),
+                        new UniqueConstraint<>("hostPort", row -> row.assignedHostPort() == null
+                                ? null : row.assignedHostPort().toString())),
                 List.of(new GlobalSecondaryIndexDefinition(INSTANCE_GSI, ProjectionType.ALL))
         );
     }
@@ -150,6 +152,9 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
         }
         if (!Objects.equals(previous.command(), updated.command())
                 || !previous.args().equals(updated.args()) || !previous.env().equals(updated.env())
+                || !Objects.equals(previous.containerPort(), updated.containerPort())
+                || !Objects.equals(previous.hostPort(), updated.hostPort())
+                || !Objects.equals(previous.assignedHostPort(), updated.assignedHostPort())
                 || previous.cpu() != updated.cpu() || previous.memory() != updated.memory()) {
             throw new IllegalArgumentException("Instance launch configuration cannot change");
         }

@@ -38,7 +38,11 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
                                     @JsonDeserialize(contentUsing = StrictStringDeserializer.class)
                                     List<String> args,
                                     @JsonDeserialize(contentUsing = StrictStringDeserializer.class)
-                                    Map<String, String> env) {
+                                    Map<String, String> env,
+                                    @JsonDeserialize(using = PortDeserializer.class)
+                                    Integer containerPort,
+                                    @JsonDeserialize(using = PortDeserializer.class)
+                                    Integer hostPort) {
 
     private static final String INVALID_STRING = "\u0000";
 
@@ -48,7 +52,7 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
         env = env == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(env));
     }
 
-    public static final class WholeNumberDeserializer extends JsonDeserializer<Integer> {
+    public static class WholeNumberDeserializer extends JsonDeserializer<Integer> {
         @Override
         public Integer deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             if (parser.hasToken(JsonToken.VALUE_NUMBER_INT)) {
@@ -64,6 +68,12 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
         }
     }
 
+    public static final class PortDeserializer extends WholeNumberDeserializer {
+        @Override
+        public Integer getNullValue(DeserializationContext context) {
+            return null;
+        }
+    }
 
     /** Rejects non-string JSON tokens without coercing them into strings. */
     public static final class StrictStringDeserializer extends JsonDeserializer<String> {

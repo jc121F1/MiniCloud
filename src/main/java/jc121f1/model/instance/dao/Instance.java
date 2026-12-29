@@ -31,6 +31,10 @@ public record Instance(@OpenApiRequired String name,
                        String command,
                        List<String> args,
                        Map<String, String> env,
+                       Integer containerPort,
+                       Integer hostPort,
+                       Integer assignedHostPort,
+                       String hostAddress,
                        @JsonIgnore @OpenApiIgnore Boolean imageExplicit,
                        @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
@@ -46,6 +50,7 @@ public record Instance(@OpenApiRequired String name,
     public static final String LEGACY_IMAGE = "jc121f1/alpine";
 
     public Instance {
+        hostAddress = assignedHostPort == null ? null : "127.0.0.1";
         args = args == null ? List.of() : List.copyOf(args);
         env = env == null ? Map.of() : Map.copyOf(env);
         // Rows written before image selection always used this image, independent of today's default.

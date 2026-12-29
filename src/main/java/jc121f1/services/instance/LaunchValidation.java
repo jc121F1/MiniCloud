@@ -25,6 +25,13 @@ final class LaunchValidation {
         if (request.memory() > 1_048_576) {
             reject("memory", "too_large");
         }
+        if (request.containerPort() != null && (request.containerPort() < 1 || request.containerPort() > 65535)) {
+            reject("containerPort", "invalid_format");
+        }
+        if (request.hostPort() != null && (request.containerPort() == null
+                || request.hostPort() < 1024 || request.hostPort() > 65535)) {
+            reject("hostPort", "invalid_format");
+        }
         if (request.command() != null && (request.command().isBlank() || !valid(request.command(), 1024))) {
             reject("command", "invalid_format");
         }

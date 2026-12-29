@@ -9,12 +9,17 @@ import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Event;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.exception.NotFoundException;
+import com.github.dockerjava.api.exception.DockerException;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.Ports;
 import com.google.common.annotations.VisibleForTesting;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jc121f1.model.instance.dao.DockerContainer;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
 import jc121f1.services.instance.compute.ImageResolver;
+import jc121f1.services.instance.compute.PortAllocator;
+import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
 import jc121f1.services.instance.events.EventBus;
@@ -25,6 +30,9 @@ import jc121f1.services.instance.exceptions.ValidationException;
 
 import javax.inject.Inject;
 import java.io.IOException;
+import java.net.BindException;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
@@ -36,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-public class DockerComputeBackend implements ComputeBackend, ImageResolver {
+public class DockerComputeBackend implements ComputeBackend, ImageResolver, PortAllocator {
 
     @VisibleForTesting
     public static final String INSTANCE_LABEL_KEY = "minicloud.instance-id";
@@ -105,6 +113,22 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
     }
 
     @Override
+    public int selectHostPort(Integer requested) {
+        requireOpen();
+        // Probe without accepting connections. Docker remains authoritative if a competing bind wins later.
+        try (ServerSocket probe = new ServerSocket()) {
+            // Permit immediate reuse after a prior connection reaches TIME_WAIT, never share a listener.
+            probe.setReuseAddress(true);
+            probe.bind(new InetSocketAddress("127.0.0.1", requested == null ? 0 : requested));
+            return probe.getLocalPort();
+        } catch (BindException busy) {
+            throw new ConflictException("Host port is already in use");
+        } catch (IOException failure) {
+            throw new IllegalStateException("Unable to check host port", failure);
+        }
+    }
+
+    @Override
     public String resolveImage(String reference) {
         requireOpen();
         try {
@@ -155,17 +179,25 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
         }
         String containerName = "MiniCloud-" + instance.id();
         return CompletableFuture.runAsync(() -> {
+            HostConfig host = HostConfig.newHostConfig()
+                    .withNanoCPUs(1_000_000_000L * instance.cpu())
+                    .withMemory(instance.memoryInBytes());
             CreateContainerCmd createCommand = dockerClient
                     .createContainerCmd(pin == null ? Instance.LEGACY_IMAGE : pin)
-                    .withHostConfig(
-                            HostConfig.newHostConfig()
-                                    .withNanoCPUs(1_000_000_000L * instance.cpu())
-                                    .withMemory(instance.memoryInBytes())
-                    )
+                    .withHostConfig(host)
                     .withName(containerName)
                     .withLabels(Map.of(
                             INSTANCE_LABEL_KEY, instance.id()));
 
+            if (instance.containerPort() != null) {
+                ExposedPort target = ExposedPort.tcp(instance.containerPort());
+                int published = instance.assignedHostPort();
+                if (published < 1024 || published > 65535) {
+                    throw new IllegalStateException("Invalid host port allocation");
+                }
+                host.withPortBindings(new Ports(target, Ports.Binding.bindIpAndPort("127.0.0.1", published)));
+                createCommand.withExposedPorts(target);
+            }
             if (instance.command() != null) {
                 createCommand.withEntrypoint(instance.command());
             }
@@ -258,12 +290,27 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                         Throwable cause = eventFailure == null ? observationFailure : eventFailure;
                         throw new ComputeOutcomeException("Unable to determine Docker command outcome", null, cause);
                     }
+                    if (expected == ComputeStatus.RUNNING && status == ComputeStatus.STOPPED
+                            && bindConflict(eventFailure)) {
+                        throw new PortAllocator.BindConflict();
+                    }
                     if (status != expected) {
                         throw new ComputeOutcomeException("Docker command resulted in " + status + " instead of " + expected,
                                 status, eventFailure);
                     }
                     return null;
                 });
+    }
+
+    private static boolean bindConflict(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof DockerException && cause.getMessage() != null) {
+                String message = cause.getMessage().toLowerCase(java.util.Locale.ROOT);
+                return message.contains("port is already allocated") || message.contains("address already in use")
+                        || message.contains("port is already in use");
+            }
+        }
+        return false;
     }
 
     @Override

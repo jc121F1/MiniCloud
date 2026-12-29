@@ -114,6 +114,7 @@ public class DockerComputeBackendTest {
 
         Mockito.lenient().when(instance.id()).thenReturn(INSTANCE_ID);
         Mockito.lenient().when(instance.cpu()).thenReturn(CPU);
+        Mockito.lenient().when(instance.containerPort()).thenReturn(null);
         Mockito.lenient().when(instance.memoryInBytes()).thenReturn((long) MEMORY);
     }
 
@@ -212,6 +213,22 @@ public class DockerComputeBackendTest {
                     .createContainerCmd(PIN);
 
             Mockito.verify(createContainerCmd).exec();
+        }
+
+        @Test
+        void publishesOnlyTheAssignedLoopbackTcpPort() {
+            Mockito.when(instance.containerPort()).thenReturn(8080);
+            Mockito.when(instance.assignedHostPort()).thenReturn(49321);
+            computeBackend.create(instance).join();
+            var config = ArgumentCaptor.forClass(HostConfig.class);
+            Mockito.verify(createContainerCmd).withHostConfig(config.capture());
+            var ports = config.getValue().getPortBindings().getBindings();
+            var target = com.github.dockerjava.api.model.ExposedPort.tcp(8080);
+            Mockito.verify(createContainerCmd).withExposedPorts(target);
+            Assertions.assertThat(ports).containsOnlyKeys(target);
+            Assertions.assertThat(ports.get(target)).hasSize(1);
+            Assertions.assertThat(ports.get(target)[0].getHostIp()).isEqualTo("127.0.0.1");
+            Assertions.assertThat(ports.get(target)[0].getHostPortSpec()).isEqualTo("49321");
         }
 
         @Test
