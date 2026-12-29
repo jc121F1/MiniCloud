@@ -355,6 +355,28 @@ class InstanceAuthzIntegrationTest {
     }
 
     @Test
+    void actionOnlyConflictsDoNotDiscloseLifecycleState() throws Exception {
+        var busy = FIRST.toBuilder().state(InstanceState.STOPPING).build();
+        Mockito.when(instances.get(FIRST.id(), true)).thenReturn(found(busy));
+        String path = "/v1/instances/" + FIRST.id();
+        for (String action : List.of("Start", "Stop", "Delete")) {
+            attach("u-member", Session.SubjectType.USER, policy("p-allow", PolicyDocument.Effect.ALLOW,
+                    "instance:" + action, resource(FIRST)));
+            Assertions.assertThat(send("GET", path, "", "member-token").statusCode()).isEqualTo(403);
+            boolean delete = action.equals("Delete");
+            String endpoint = delete ? path : path + "/" + action.toLowerCase(java.util.Locale.ROOT);
+            var response = send(delete ? "DELETE" : "POST", endpoint, "", "member-token");
+            Assertions.assertThat(response.statusCode()).isEqualTo(409);
+            Assertions.assertThat(response.body()).contains("Instance operation conflicts")
+                    .doesNotContain("STOPPING", FIRST.id(), FIRST.name());
+        }
+        Mockito.when(instances.get(FIRST.id())).thenReturn(found(busy));
+        Assertions.assertThat(send("POST", "/instances/start", idBody(FIRST), "owner-token").body())
+                .contains("STOPPING");
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    @Test
     void ownerCanUseEveryInstanceOperation() throws Exception {
         var listed = send("GET", "/instances", "", "owner-token");
         Assertions.assertThat(listed.statusCode()).isEqualTo(200);

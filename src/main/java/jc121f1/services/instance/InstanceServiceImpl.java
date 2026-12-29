@@ -240,12 +240,18 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     // V1 targets the primary key only. A missing ID must never select a different row by name.
-    private Instance byId(AuthenticatedSession caller, String instanceId) {
+    private void mutateById(AuthenticatedSession caller, String instanceId, Consumer<Instance> mutation) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
         validateIdentifierRequest(new GetInstanceRequest(instanceId, null));
-        return instanceStore.get(instanceId, true).join()
+        Instance target = instanceStore.get(instanceId, true).join()
                 .orElseThrow(() -> new ResourceNotFoundException("Instance not found: " + instanceId));
+        try {
+            mutation.accept(target);
+        } catch (ConflictException conflict) {
+            // A principal allowed to mutate this resource may lack permission to describe its state.
+            throw new ConflictException("Instance operation conflicts with the current configuration or state");
+        }
     }
 
     private Instance get(String identifier) {
@@ -509,7 +515,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     @Override
     public void deleteById(AuthenticatedSession caller, String instanceId) {
-        deleteInstanceForCaller(caller, byId(caller, instanceId), instanceId);
+        mutateById(caller, instanceId, target -> deleteInstanceForCaller(caller, target, instanceId));
     }
 
     private Instance deleteInstanceForCaller(AuthenticatedSession caller, Instance remove, String identifier) {
@@ -560,7 +566,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     @Override
     public void stopById(AuthenticatedSession caller, String instanceId) {
-        stopInstanceForCaller(caller, byId(caller, instanceId), instanceId);
+        mutateById(caller, instanceId, target -> stopInstanceForCaller(caller, target, instanceId));
     }
 
     private Instance stopInstanceForCaller(AuthenticatedSession caller, Instance stop, String identifier) {
@@ -594,7 +600,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     @Override
     public void startById(AuthenticatedSession caller, String instanceId) {
-        startInstanceForCaller(caller, byId(caller, instanceId), instanceId);
+        mutateById(caller, instanceId, target -> startInstanceForCaller(caller, target, instanceId));
     }
 
     private Instance startInstanceForCaller(AuthenticatedSession caller, Instance start, String identifier) {
