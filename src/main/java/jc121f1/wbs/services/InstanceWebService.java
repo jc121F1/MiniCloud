@@ -8,6 +8,7 @@ import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 import jc121f1.wbs.handlers.RootHandler;
 import jc121f1.wbs.handlers.auth.AuthenticateHandler;
 import jc121f1.wbs.handlers.instance.InstanceHandlers;
+import jc121f1.wbs.handlers.instance.InstanceV1Errors;
 
 import javax.inject.Inject;
 
@@ -44,6 +45,7 @@ public class InstanceWebService extends WebService {
                 "OpenAPI", true, exceptionMapper, component.jmDNSManager(), disableJmDNS, HOSTNAME, PORT), config -> {
             PlatformHealth health = new PlatformHealth(component);
             config.routes.beforeMatched(context -> {
+                InstanceV1Errors.beginIfMatched(context);
                 if (!PlatformHealth.localProbe(context)) {
                     authenticateHandler.handle(context);
                 }
@@ -54,11 +56,11 @@ public class InstanceWebService extends WebService {
 
                 path("v1/instances", () -> {
                     get(handlers::listV1);
-                    post(handlers::createV1);
+                    post(InstanceV1Errors.withHttpErrors(handlers::createV1));
                     get("{instanceId}", handlers::getV1);
-                    post("{instanceId}/start", handlers::startV1);
-                    post("{instanceId}/stop", handlers::stopV1);
-                    delete("{instanceId}", handlers::deleteV1);
+                    post("{instanceId}/start", InstanceV1Errors.withHttpErrors(handlers::startV1));
+                    post("{instanceId}/stop", InstanceV1Errors.withHttpErrors(handlers::stopV1));
+                    delete("{instanceId}", InstanceV1Errors.withHttpErrors(handlers::deleteV1));
                 });
 
                 path("instances", () -> {

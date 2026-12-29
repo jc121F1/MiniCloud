@@ -24,7 +24,6 @@ import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 /** HTTP endpoints owned by the instance service. Business rules remain in InstanceService. */
@@ -47,15 +46,14 @@ public final class InstanceHandlers {
         var caller = AuthContext.require(ctx);
         String contentType = ctx.header("Content-Type");
         if (contentType == null || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].strip())) {
-            rejectHttp(ctx, 415);
+            InstanceV1Errors.rejectHttp(ctx, 415);
             return;
         }
         CreateInstanceRequest request;
         try {
             request = ctx.bodyAsClass(CreateInstanceRequest.class);
         } catch (HttpResponseException rejection) {
-            rejectHttp(ctx, rejection.getStatus());
-            return;
+            throw rejection;
         } catch (Exception malformed) {
             // Parser diagnostics may include the request body.
             throw invalidField("request");
@@ -147,10 +145,6 @@ public final class InstanceHandlers {
             throw invalidField(name);
         }
         return values.isEmpty() ? null : values.getFirst();
-    }
-
-    private static void rejectHttp(Context ctx, int status) {
-        ctx.status(status).json(Map.of("statusCode", status, "message", "HTTP request rejected"));
     }
 
     private static RequestValidationException invalidField(String field) {
