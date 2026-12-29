@@ -147,6 +147,29 @@ public class DockerComputeBackendTest {
         Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void occupiedPublishedPortNeverTriggersDockerStart(boolean running) throws Exception {
+        // Simulate stale startup inventory. The fresh inspection determines who holds the port.
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, running ? "exited" : "running");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(running).when(inspectContainerState).getRunning();
+        try (var listener = new java.net.ServerSocket(); var backend = newBackend()) {
+            listener.bind(new java.net.InetSocketAddress("127.0.0.1", 0));
+            Instance row = Instance.builder().id(INSTANCE_ID).containerPort(80)
+                    .assignedHostPort(listener.getLocalPort()).build();
+            if (running) {
+                Assertions.assertThat(backend.start(row).join()).isNull();
+            } else {
+                Assertions.assertThatThrownBy(() -> backend.start(row).join())
+                        .hasRootCauseInstanceOf(PortAllocator.BindConflict.class);
+            }
+            Mockito.verify(dockerClient).inspectContainerCmd(CONTAINER_ID);
+            Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
+            Mockito.verify(eventListener, Mockito.never()).waitFor(CONTAINER_ID, EventAction.START);
+        }
+    }
+
     @Test
     void oversizedCpuFailsBeforePullOrReservation() throws Exception {
         InstanceStore store = Mockito.mock(InstanceStore.class);

@@ -235,7 +235,37 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
     public CompletableFuture<Void> start(Instance instance) {
         requireOpen();
         String containerId = getContainerId(instance);
+        if (instance.containerPort() == null) {
+            return startContainer(containerId);
+        }
+        // A rejected Docker bind can detach the stopped container's network. Check its actual
+        // state first so a running container's own listener is never mistaken for a conflict.
+        return observeContainerStatus(containerId, true, null).handle((status, failure) -> {
+            if (failure != null) {
+                throw new ComputeOutcomeException("Cannot inspect published container", null, failure);
+            }
+            return status;
+        }).thenCompose(status -> {
+            if (status == ComputeStatus.RUNNING) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (status != ComputeStatus.STOPPED) {
+                throw new ComputeOutcomeException("Cannot start published container", status, null);
+            }
+            Integer assigned = instance.assignedHostPort();
+            if (assigned == null || assigned < 1024 || assigned > 65535) {
+                throw new ComputeOutcomeException("Invalid stored port allocation", status, null);
+            }
+            try {
+                selectHostPort(assigned);
+            } catch (ConflictException busy) {
+                throw new PortAllocator.BindConflict();
+            }
+            return startContainer(containerId);
+        });
+    }
 
+    private CompletableFuture<Void> startContainer(String containerId) {
         return commandAwaitingEvent(containerId, EventAction.START, ComputeStatus.RUNNING,
                 () -> dockerClient.startContainerCmd(containerId).exec());
     }
