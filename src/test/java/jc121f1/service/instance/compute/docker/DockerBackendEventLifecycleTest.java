@@ -3,6 +3,7 @@ package jc121f1.service.instance.compute.docker;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.EventsCmd;
+import com.github.dockerjava.api.command.HealthState;
 import com.github.dockerjava.api.command.InspectContainerCmd;
 import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.command.ListContainersCmd;
@@ -170,6 +171,21 @@ class DockerBackendEventLifecycleTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void delayedHealthEventsCannotOverrideContradictoryDockerHealth() throws Exception {
+        try (DockerComputeBackend backend = backend(Runnable::run)) {
+            ArgumentCaptor<Consumer<DockerContainerEvent>> captor = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(DockerContainerEvent.class), captor.capture());
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.UNHEALTHY));
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.HEALTHY));
+            Mockito.verify(client, Mockito.times(2)).inspectContainerCmd("container-1");
+            Mockito.verify(events, Mockito.never()).publish(Mockito.any());
+            Assertions.assertThat(backend.describeStatuses(List.of(instance)))
+                    .containsEntry("i-1", jc121f1.model.instance.ComputeStatus.RUNNING);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void supersededHealthInspectionDoesNotPublishAnOlderEvent() throws Exception {
         ArrayDeque<Runnable> pending = new ArrayDeque<>();
         AtomicBoolean queue = new AtomicBoolean();
@@ -285,6 +301,9 @@ class DockerBackendEventLifecycleTest {
         Mockito.when(inspect.exec()).thenReturn(response);
         Mockito.when(response.getState()).thenReturn(state);
         Mockito.when(state.getRunning()).thenAnswer(ignored -> containerRunning.get());
+        HealthState health = Mockito.mock(HealthState.class);
+        Mockito.when(health.getStatus()).thenReturn("healthy", "unhealthy");
+        Mockito.when(state.getHealth()).thenReturn(health);
         DockerComputeBackend backend = new DockerComputeBackend(client, listener, events, executor);
         backend.initialize();
         return backend;

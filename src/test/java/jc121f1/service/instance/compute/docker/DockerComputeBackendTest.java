@@ -4,6 +4,7 @@ import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.ListContainersCmd;
+import com.github.dockerjava.api.command.HealthState;
 import com.github.dockerjava.api.command.InspectContainerCmd;
 import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.command.RemoveContainerCmd;
@@ -739,6 +740,9 @@ public class DockerComputeBackendTest {
 
         @Test
         void It_should_publish_an_instance_health_event() {
+            HealthState health = Mockito.mock(HealthState.class);
+            Mockito.when(health.getStatus()).thenReturn("unhealthy");
+            Mockito.when(inspectContainerState.getHealth()).thenReturn(health);
             Mockito.when(inspectContainerState.getRunning()).thenReturn(true);
             dockerEventConsumer().accept(new DockerContainerEvent(
                     CONTAINER_ID,

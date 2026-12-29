@@ -309,6 +309,7 @@ public class DockerComputeBackend implements ComputeBackend {
         java.util.function.Supplier<ComputeStatus> inspect = () -> {
             requireOpen();
             ComputeStatus observed;
+            String health = null;
             try {
                 InspectContainerResponse response = dockerClient.inspectContainerCmd(containerId).exec();
                 Boolean running = response.getState().getRunning();
@@ -316,6 +317,9 @@ public class DockerComputeBackend implements ComputeBackend {
                     throw new IllegalStateException("Docker inspection omitted the running state");
                 }
                 observed = running ? ComputeStatus.RUNNING : ComputeStatus.STOPPED;
+                if (healthEvent != null && response.getState().getHealth() != null) {
+                    health = response.getState().getHealth().getStatus();
+                }
             } catch (NotFoundException missing) {
                 observed = ComputeStatus.MISSING;
             }
@@ -337,7 +341,9 @@ public class DockerComputeBackend implements ComputeBackend {
                     }
                 });
             }
+            // A late event may describe a health transition that Docker has already reversed.
             if (healthEvent != null && observed == ComputeStatus.RUNNING
+                    && healthEvent.action().name().equalsIgnoreCase(health)
                     && !closed.get() && revision.get() == observedRevision) {
                 publishInstanceHealthEvent(healthEvent);
             }
