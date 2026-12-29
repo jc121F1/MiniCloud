@@ -9,6 +9,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.util.Map;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -53,5 +55,26 @@ class Ac1AuthTest extends Ac1AuthFixture {
         }
         Mockito.verify(users, Mockito.never()).create(Mockito.any());
         Mockito.verify(accounts, Mockito.never()).create(Mockito.any());
+    }
+
+    @Test
+    @DisplayName("an unknown field is a 400 validation error also when the rest of the request is complete")
+    void http_unknown_fields_are_refused_in_complete_requests() {
+        startHttp();
+        Map<String, String> complete = Map.of(
+                "/users/create", "\"userEmail\":\"" + EMAIL + "\",\"password\":\"" + SECRET + "\"",
+                "/users/login", "\"email\":\"" + EMAIL + "\",\"password\":\"" + SECRET + "\"",
+                "/users/describe", "\"userId\":\"u-1\"",
+                "/users/delete", "\"userId\":\"u-1\"",
+                "/users/transfer-ownership", "\"newOwnerUserId\":\"u-2\"",
+                "/credentials/generate", "\"email\":\"" + EMAIL + "\",\"password\":\"" + SECRET + "\"",
+                "/credentials/exchange", "\"credentialId\":\"cre-1\",\"secret\":\"" + SECRET + "\"",
+                "/credentials/invalidate", "\"credentialId\":\"cre-1\"");
+        for (Route route : routes()) {
+            Ac1Http.Reply reply = http.post(route.path(),
+                    "{" + complete.get(route.path()) + ",\"unknownField\":1}", route.token());
+            Ac1Http.assertValidationError(reply, route.path());
+            assertThat(reply.body()).doesNotContain(SECRET, TOKEN);
+        }
     }
 }

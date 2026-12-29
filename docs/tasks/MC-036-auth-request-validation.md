@@ -35,6 +35,7 @@ This card is GitHub issue 54. Issues 55 (Instance) and 56 (Authz) stay separate.
 
 ## Scope
 - **Service.** `AuthServiceImpl` reports every missing request and every missing or blank required field with `RequestValidationException` or a subclass that is not the Instance `ValidationException`. It no longer imports the Instance `ValidationException`.
+- **Exact message.** `RequestValidationException` has no message constructor and `common/validation` is off limits, so the inactive-account message needs a subclass, such as `AuthValidationException`, that overrides `getMessage()`.
 - **HTTP.** The eight Auth routes read their body so that a body with the wrong shape is a 400.
 - **Audit.** `AuthorizationAudit` classifies the shared `RequestValidationException` as `INVALID_INPUT`. Today it records `INTERNAL_ERROR`.
 
@@ -58,7 +59,7 @@ The suites in `lab/evaluator/` judge the behaviour through public service method
 - [ ] A protected route answers 401 before it reads the body. `/users/create` must read the body first, because `accountId` decides whether it is protected. A denied caller gets 403 before the other fields are checked. 401, 403, 404 and 413 outcomes do not change.
 - [ ] The audit records a shared validation failure with outcome `ERROR` and reason `INVALID_INPUT`. A rejected ownership transfer is still recorded that way. Other classifications do not change.
 - [ ] Passwords, secrets, tokens and password hashes never appear in responses, exception messages or console logs. A JSON parser message can quote the body, so it is not passed on or logged.
-- [ ] No existing test is removed, weakened or disabled. In `AuthServiceBoundaryTest`, `AuthServiceTest`, `OwnershipTransferTest` and `AuthApiIntegrationTest` only the expected exception type changes from the Instance type to the shared type.
+- [ ] No existing test is removed, weakened or disabled. In `AuthServiceBoundaryTest`, `AuthServiceTest`, `OwnershipTransferTest` and `AuthApiIntegrationTest` an expected exception type may change from the Instance type to the shared type. The stub in `AuthApiIntegrationTest` that throws the Instance `ValidationException` can stay.
 - [ ] The change adds focused tests of its own.
 - [ ] `./gradlew build` passes in the objective check with the pinned tests installed.
 
@@ -91,8 +92,8 @@ src/test/java/jc121f1/service/authz/AuthorizationAuditValidationTest.java  (new)
 ```
 
 ### Judging
-- `Ac1AuthTest` (3 tests) and `Ac1AuditTest` (1 test) hold the new behaviour. They fail on the base commit.
-- `Ac1AuthGuardTest` (9 tests) and `Ac1AuditGuardTest` (1 test) hold behaviour that must not change. They pass on the base commit.
+- `Ac1AuthTest` (4 tests) and `Ac1AuditTest` (1 test) hold the new behaviour. They fail on the base commit.
+- `Ac1AuthGuardTest` (10 tests) and `Ac1AuditGuardTest` (1 test) hold behaviour that must not change. They pass on the base commit.
 - The MC-005 suites move unchanged to `lab/evaluator/parked/mc-005/`. That work has shipped and this card cannot write its files, so the objective check does not run them for this card. The regular MC-005 tests in `src/test` still run in every build.
 - `.github/workflows/objective-check.yml` and `lab/evaluator/check_structure.py` do not change.
 

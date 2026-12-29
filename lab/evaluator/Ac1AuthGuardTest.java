@@ -209,4 +209,13 @@ class Ac1AuthGuardTest extends Ac1AuthFixture {
         assertThat(console).doesNotContain(SECRET, TOKEN, HASH);
         assertThat(responses).allSatisfy(body -> assertThat(body).doesNotContain(SECRET, TOKEN, HASH));
     }
+
+    @Test
+    void a_number_is_still_read_as_text() {
+        startHttp();
+        Mockito.when(users.findByEmail("123")).thenReturn(CompletableFuture.completedFuture(null));
+        assertThat(http.post("/users/login", "{\"email\":123,\"password\":\"" + SECRET + "\"}", null).status())
+                .isEqualTo(401);
+        Mockito.verify(users).findByEmail("123");
+    }
 }
