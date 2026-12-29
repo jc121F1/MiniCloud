@@ -7,7 +7,7 @@ owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
 approval_record: ""
-depends_on: [MC-005]
+depends_on: [MC-034]
 files: []
 branch: ""
 base_commit: ""
@@ -24,30 +24,27 @@ next_action: "Human reviews and approves scope; coordinator records approval_rec
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
-# Publish an OpenAPI spec, CLI and web console
+# Publish the OpenAPI spec, full CLI and web console
 
 ## Objective
-Users can call MiniCloud through a documented spec, a command-line client and a small web console.
+Publish the OpenAPI spec, full CLI and web console after the [0.1 scope](../release-0.1.md) in MC-034.
 
 ## Scope
-- OpenAPI specification generated from source annotations.
-- `minicloud` CLI covering instance lifecycle and auth.
-- Minimal web console for listing and managing instances.
+- Generate the specification from source annotations and expand the release script into a supported CLI covering instance lifecycle and auth.
+- Provide a minimal web console for listing and managing instances.
 
 ## Out of scope
 - Mobile apps.
 
 ## Dependencies and contracts
-Requires MC-005 to be done.
-Edit API source annotations rather than generated files under `build/`. Needs the stable API from MC-005.
+Requires [MC-034](MC-034-scriptable-deployment.md) to be done. Preserve the existing API and authorization behaviour.
 
 ## Acceptance criteria
-- [ ] Spec validates and matches the live routes.
-- [ ] CLI can complete the create-to-delete workflow against a local service.
-- [ ] Console works for the same workflow.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+- [ ] Validate the generated specification against live routes.
+- [ ] CLI and console each complete the authenticated create-to-delete journey.
+- [ ] Record verification commands and results.
 
 ## Assignment
 Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
