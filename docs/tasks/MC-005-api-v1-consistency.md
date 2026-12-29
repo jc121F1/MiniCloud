@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-005
-status: approved
+status: in_progress
 priority: P0
 owner: coordinator
-assigned_to: "Automation Lab (idempotent-create slice only)"
-ecosystem: automation-lab
-approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-19 Human approved in chat assigning the idempotent instance create slice to Automation Lab, judged by pinned evaluator cases 1-17 in lab/evaluator. 2026-12-19 Human approved in chat that the slice also maps a duplicate-name create to 409 (case 15)."
+assigned_to: api
+ecosystem: Codex
+approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-19 Human approved in chat assigning the idempotent instance create slice to Automation Lab, judged by pinned evaluator cases 1-17 in lab/evaluator. 2026-12-19 Human approved in chat that the slice also maps a duplicate-name create to 409 (case 15). 2026-12-29 Jack approved the recovery and API groundwork wave in chat."
 depends_on: []
-files: [src/main/java/jc121f1/model/instance/**, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/common/store/nosql/**, src/main/java/jc121f1/wbs/handlers/instance/**, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/service/**, src/test/java/jc121f1/integration/**, src/test/java/jc121f1/common/store/nosql/**, src/test/java/jc121f1/model/**]
-branch: ""
-base_commit: ""
-worktree: ""
+files: [src/main/java/jc121f1/wbs/handlers/instance/**, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/integration/Instance*Test.java]
+branch: codex/mc005-v1
+base_commit: 6b95837216640d1de04537c135e7d5d4d69a17dc
+worktree: /tmp/mc005
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Merge the lab setup PR, set repository variable LAB_EVALUATOR_REVISION to that merge commit, create the lab objective branch from it, then record branch, base_commit and worktree and move to in_progress."
+next_action: "Add compatible v1 instance routes and validation coverage. Preserve legacy routes and #69. Coordinator owns README updates. Lab receipt review_rejected remains independent and needs owner reconciliation."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-19
+updated: 2026-12-29
 ---
 # Introduce API v1 consistency pass
 
@@ -53,13 +53,15 @@ State HTTP compatibility impact and any generated client changes. Preserve the v
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
+2026-12-29 Cloud coordinator assigned api. Add compatible v1 instance routes and validation coverage. Preserve legacy routes and #69. Coordinator owns README updates. Lab receipt review_rejected remains independent and needs owner reconciliation.
+
 Proposed from the prioritised feature list on 2026-12-11. See [the agent workflow](../AGENT_WORKFLOW.md).
 
 ### Slice: idempotent instance create (Automation Lab, 2026-12-19)
 Automation Lab owns only the idempotency-token part of this card ("Idempotency token support on `create`" and the acceptance criterion "Repeating `create` with the same token creates one instance"). Routes, error shape, pagination and the README remain with the coordinator and are not part of the slice.
 
 - Worker: Automation Lab, through objective branches `lab/objective-*` and pull requests into them. The lab works on GitHub, so it has no local worktree; `branch`, `base_commit` and `worktree` are recorded when the objective branch is created from the setup merge commit.
-- Exclusive edit paths: the card's `files` list. Lab-owned and off limits to the candidate: `lab/**`, `.github/**`, `src/test/java/jc121f1/lab/**`, Gradle build files, wrapper and `config/**`.
+- Exclusive edit paths: the historical MC-005 file list at b2e0fe2. Lab-owned and off limits to the candidate: `lab/**`, `.github/**`, `src/test/java/jc121f1/lab/**`, Gradle build files, wrapper and `config/**`.
 - Judging: `.github/workflows/objective-check.yml` (job `ci-unit <tested sha> <evaluator revision>`) copies the pinned tests from `lab/evaluator` at repository variable `LAB_EVALUATOR_REVISION` into `src/test/java/jc121f1/lab/` and runs `./gradlew build` with `DynamoDbLocalAvailable=True` and `DockerE2EAvailable=True`. `lab/evaluator/check_structure.py` is the offline structure check. Gradle ignores `lab/`, so main's build is unchanged.
 - Infrastructure: GitHub-hosted runner with its own DynamoDB Local; no shared local slot.
 
