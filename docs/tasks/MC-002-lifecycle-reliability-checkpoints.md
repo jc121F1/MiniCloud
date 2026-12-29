@@ -8,7 +8,7 @@ assigned_to: recovery
 ecosystem: Codex
 approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-29 Jack approved the recovery and API groundwork wave in chat."
 depends_on: []
-files: [src/main/java/jc121f1/services/instance/**, src/test/java/jc121f1/service/instance/**, src/test/java/jc121f1/service/compute/**, docs/instance-lifecycle.md]
+files: [src/main/java/jc121f1/services/instance/**, src/test/java/jc121f1/service/instance/**, src/test/java/jc121f1/service/compute/**]
 branch: codex/mc002-recovery
 base_commit: 6b95837216640d1de04537c135e7d5d4d69a17dc
 worktree: /tmp/mc002
