@@ -74,7 +74,9 @@ def start(project, uid):
         for port in range(7070, 7073):
             try:
                 with socket.socket() as probe:
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     probe.bind(("127.0.0.1", port))
+                    probe.listen()
             except OSError:
                 sys.exit(f"Free loopback port {port} and retry.")
     package(uid)
