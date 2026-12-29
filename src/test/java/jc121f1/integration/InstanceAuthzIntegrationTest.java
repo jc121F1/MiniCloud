@@ -139,7 +139,10 @@ class InstanceAuthzIntegrationTest {
                 .isEqualTo(403);
         var described = send("GET", path, "", "owner-token");
         Assertions.assertThat(described.statusCode()).isEqualTo(200);
-        Assertions.assertThat(described.body()).contains(FIRST.id()).doesNotContain("accountId", "clientToken");
+        var response = new ObjectMapper().readTree(described.body());
+        Assertions.assertThat(response.path("id").asText()).isEqualTo(FIRST.id());
+        Assertions.assertThat(response.propertyStream().map(java.util.Map.Entry::getKey).toList())
+                .containsExactlyInAnyOrder("id", "name", "cpu", "memory", "state");
 
         Mockito.when(instances.get("i-missing")).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
         Mockito.when(instances.getByName("i-missing")).thenReturn(found(FIRST));
@@ -233,6 +236,11 @@ class InstanceAuthzIntegrationTest {
         Assertions.assertThat(invalid.statusCode()).isEqualTo(400);
         Assertions.assertThat(invalid.body()).contains("name", "required", "cpu", "must_be_positive",
                 "clientToken", "invalid_format").doesNotContain("private value");
+        for (String mediaType : List.of("text/plain", "application/json-invalid")) {
+            var unsupported = send("POST", path, createBody(ACCOUNT), "owner-token", mediaType);
+            Assertions.assertThat(unsupported.statusCode()).isEqualTo(415);
+            Assertions.assertThat(unsupported.body()).contains("HTTP request rejected").doesNotContain(ACCOUNT);
+        }
         var malformed = send("POST", path, "{", "owner-token");
         Assertions.assertThat(malformed.statusCode()).isEqualTo(400);
         Assertions.assertThat(malformed.body()).contains("request", "invalid_format");
@@ -474,8 +482,13 @@ class InstanceAuthzIntegrationTest {
     }
 
     private HttpResponse<String> send(String method, String path, String body, String token) throws Exception {
+        return send(method, path, body, token, "application/json");
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String token, String type)
+            throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path))
-                .header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(body));
+                .header("Content-Type", type).method(method, HttpRequest.BodyPublishers.ofString(body));
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
