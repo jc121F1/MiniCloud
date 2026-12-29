@@ -103,6 +103,24 @@ public class DockerEventListenerTest {
         }
 
         @Test
+        void publicationCannotCompleteARetryRegisteredDuringTheSameEvent() {
+            CompletableFuture<Event> original = eventListener.waitFor(CONTAINER_ID, EventAction.START);
+            CompletableFuture<CompletableFuture<Event>> retry = new CompletableFuture<>();
+            Mockito.doAnswer(invocation -> {
+                original.cancel(false);
+                retry.complete(eventListener.waitFor(CONTAINER_ID, EventAction.START));
+                return null;
+            }).doNothing().when(eventBus).publish(Mockito.any());
+
+            callback.onNext(event(CONTAINER_ID, "start"));
+
+            Assertions.assertThat(retry.join()).isNotDone();
+            Event next = event(CONTAINER_ID, "start");
+            callback.onNext(next);
+            Assertions.assertThat(retry.join()).isCompletedWithValue(next);
+        }
+
+        @Test
         void It_should_match_using_the_actor_id() {
             CompletableFuture<Event> future =
                     eventListener.waitFor(CONTAINER_ID, EventAction.START);

@@ -117,14 +117,17 @@ public class DockerEventListener implements AutoCloseable {
                         "Docker event actor must not be null");
                 EventKey key = new EventKey(actor.getId(), action.get());
 
+                // A subscriber can cancel the wait and register a retry during publication.
+                CompletableFuture<Event> future = pendingEvents.get(key);
+                if (closed.get() || thisGeneration != generation || terminalFailure.get() != null) {
+                    return;
+                }
                 eventBus.publish(new DockerContainerEvent(
                         actor.getId(),
                         action.get()
                 ));
 
-                CompletableFuture<Event> future = pendingEvents.remove(key);
-
-                if (future != null) {
+                if (future != null && pendingEvents.remove(key, future)) {
                     future.complete(event);
                 }
             }
