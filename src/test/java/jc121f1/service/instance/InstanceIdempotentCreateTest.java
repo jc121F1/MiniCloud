@@ -14,6 +14,7 @@ import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.ImageResolver;
 import jc121f1.services.instance.events.SimpleEventBus;
 import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.exceptions.ValidationException;
@@ -88,6 +89,38 @@ class InstanceIdempotentCreateTest {
         Assertions.assertThat(store.list().join()).containsExactly(repeated);
         Assertions.assertThat(backend.creates.get()).isEqualTo(1);
         Assertions.assertThat(backend.starts.get()).isEqualTo(1);
+    }
+
+    @Test
+    void movedTagAndChangedImageNeverResolveAgainForHeldToken() {
+        CreateInstanceRequest request = CreateInstanceRequest.builder().name("app").cpu(1).memory(128)
+                .image(Instance.LEGACY_IMAGE).clientToken("token").build();
+        Instance first = service.create(ALICE, request);
+        Assertions.assertThat(first.image()).isEqualTo(Instance.LEGACY_IMAGE);
+        Assertions.assertThat(first.imageDigest()).isEqualTo(backend.digest);
+        backend.digest = "sha256:" + "b".repeat(64);
+        Assertions.assertThat(service.create(ALICE, request).imageDigest()).isEqualTo(first.imageDigest());
+        CreateInstanceRequest changed = CreateInstanceRequest.builder().name("app").cpu(1).memory(128)
+                .image("different:tag").clientToken("token").build();
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, changed)).isInstanceOf(ConflictException.class);
+        Assertions.assertThat(backend.resolutions.get()).isOne();
+        Assertions.assertThat(backend.creates.get()).isOne();
+    }
+
+    @Test
+    void failedPolicyAndPullLeaveTokenAndNameFree() {
+        CreateInstanceRequest denied = CreateInstanceRequest.builder().name("app").cpu(1).memory(128)
+                .image("jc121f1/alpine:latest").clientToken("token").build();
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, denied))
+                .isInstanceOf(ValidationException.class).hasMessage("Image is not allowed");
+        Assertions.assertThat(backend.resolutions.get()).isZero();
+        backend.digest = null;
+        CreateInstanceRequest allowed = request("app", 1, 128, "token");
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, allowed)).isInstanceOf(ValidationException.class);
+        Assertions.assertThat(store.list().join()).isEmpty();
+        Assertions.assertThat(backend.creates.get()).isZero();
+        backend.digest = "sha256:" + "a".repeat(64);
+        Assertions.assertThat(service.create(ALICE, allowed).imageDigest()).isEqualTo(backend.digest);
     }
 
     @Test
@@ -313,9 +346,20 @@ class InstanceIdempotentCreateTest {
         }
     }
 
-    private static final class CountingComputeBackend implements ComputeBackend {
+    private static final class CountingComputeBackend implements ComputeBackend, ImageResolver {
         private final AtomicInteger creates = new AtomicInteger();
         private final AtomicInteger starts = new AtomicInteger();
+        private final AtomicInteger resolutions = new AtomicInteger();
+        private String digest = "sha256:" + "a".repeat(64);
+
+        @Override
+        public String resolveImage(String reference) {
+            resolutions.incrementAndGet();
+            if (digest == null) {
+                throw new ValidationException("Image is unavailable");
+            }
+            return digest;
+        }
 
         @Override
         public void initialize() {

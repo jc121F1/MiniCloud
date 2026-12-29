@@ -24,6 +24,9 @@ import java.time.Instant;
 public record Instance(@OpenApiRequired String name,
                        @OpenApiRequired int cpu,
                        @OpenApiRequired int memory,
+                       @OpenApiRequired String image,
+                       String imageDigest,
+                       @JsonIgnore @OpenApiIgnore Boolean imageExplicit,
                        @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
                        @JsonIgnore @OpenApiIgnore String accountId,
@@ -35,6 +38,15 @@ public record Instance(@OpenApiRequired String name,
                        @JsonSerialize(using = TruncatedInstantSerializer.class)
                        @JsonDeserialize(using = TruncatedInstantDeserializer.class)
                        Instant createdAt) {
+    public static final String LEGACY_IMAGE = "jc121f1/alpine";
+
+    public Instance {
+        // Rows written before image selection always used this image, independent of today's default.
+        if (image == null) {
+            image = LEGACY_IMAGE;
+        }
+    }
+
     @DynamoDbIgnore
     @OpenApiIgnore
     public long memoryInBytes() {

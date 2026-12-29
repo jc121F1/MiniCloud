@@ -143,6 +143,11 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
         if (!Objects.equals(previous.accountId(), updated.accountId())) {
             throw new IllegalArgumentException("Instance ownership cannot change");
         }
+        if (!Objects.equals(previous.image(), updated.image())
+                || !Objects.equals(previous.imageExplicit(), updated.imageExplicit())
+                || !Objects.equals(previous.imageDigest(), updated.imageDigest())) {
+            throw new IllegalArgumentException("Instance image cannot change");
+        }
         long revision = previous.revision() == null ? 1 : Math.incrementExact(previous.revision());
         Instance versioned = updated.toBuilder().revision(revision).build();
         return super.update(previous, versioned, combine(expectedRevision(previous), condition))

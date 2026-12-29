@@ -3,6 +3,8 @@ package jc121f1.dagger.instance;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
 import com.github.dockerjava.core.DockerClientConfig;
+import com.github.dockerjava.api.model.AuthConfig;
+import com.github.dockerjava.core.DockerClientConfigDelegate;
 import com.github.dockerjava.core.DockerClientImpl;
 import com.github.dockerjava.httpclient5.ApacheDockerHttpClient;
 import dagger.Binds;
@@ -69,7 +71,13 @@ public abstract class InstanceServiceModule {
 
         DockerClient dockerClient;
         try {
-            dockerClient = DockerClientImpl.getInstance(config, client);
+            // Pull anonymous public images only. Do not consult ambient registry credentials or helpers.
+            dockerClient = DockerClientImpl.getInstance(new DockerClientConfigDelegate(config) {
+                @Override
+                public AuthConfig effectiveAuthConfig(String imageName) {
+                    return null;
+                }
+            }, client);
         } catch (RuntimeException | Error failure) {
             try {
                 client.close();
