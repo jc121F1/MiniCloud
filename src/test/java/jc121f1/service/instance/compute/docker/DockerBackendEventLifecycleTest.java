@@ -15,16 +15,21 @@ import jc121f1.services.instance.compute.docker.DockerContainerEvent;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.DockerEventListener;
 import jc121f1.services.instance.compute.docker.EventAction;
+import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.services.instance.events.EventBus;
+import jc121f1.services.instance.events.InstanceHealthEvent;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -73,6 +78,119 @@ class DockerBackendEventLifecycleTest {
             Mockito.verify(client).inspectContainerCmd("container-1");
             Assertions.assertThat(backend.describeStatuses(List.of(instance)))
                     .containsEntry("i-1", jc121f1.model.instance.ComputeStatus.STOPPED);
+        }
+    }
+
+    @Test
+    void streamFailureReturnsWhileInspectionIsBlocked() throws Exception {
+        CountDownLatch inspecting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean async = new AtomicBoolean();
+        Executor executor = work -> {
+            if (async.get()) {
+                Thread.startVirtualThread(work);
+            } else {
+                work.run();
+            }
+        };
+        try (DockerComputeBackend backend = backend(executor)) {
+            StopContainerCmd command = Mockito.mock(StopContainerCmd.class);
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(command);
+            InspectContainerCmd inspect = client.inspectContainerCmd("container-1");
+            InspectContainerResponse response = inspect.exec();
+            Mockito.when(inspect.exec()).thenAnswer(call -> {
+                inspecting.countDown();
+                release.await();
+                return response;
+            });
+            CompletableFuture<Void> result = backend.stop(instance);
+            async.set(true);
+            try {
+                CompletableFuture.runAsync(callback::onComplete).get(2, TimeUnit.SECONDS);
+                Assertions.assertThat(inspecting.await(2, TimeUnit.SECONDS)).isTrue();
+                Assertions.assertThat(result).isNotDone();
+                containerRunning.set(false);
+            } finally {
+                release.countDown();
+            }
+            result.get(2, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void closingBackendDoesNotInspectOnWaitCancellation() throws Exception {
+        CompletableFuture<Void> stop;
+        try (DockerComputeBackend backend = backend(Runnable::run)) {
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(Mockito.mock(StopContainerCmd.class));
+            stop = backend.stop(instance);
+        }
+        Assertions.assertThatThrownBy(stop::join).hasCauseInstanceOf(ComputeOutcomeException.class);
+        Mockito.verify(client, Mockito.never()).inspectContainerCmd(Mockito.anyString());
+    }
+
+    @Test
+    void queuedInspectionCannotRunAfterClose() throws Exception {
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        AtomicBoolean queue = new AtomicBoolean();
+        CompletableFuture<Void> stop;
+        try (DockerComputeBackend backend = backend(work -> {
+            if (queue.get()) {
+                pending.add(work);
+            } else {
+                work.run();
+            }
+        })) {
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(Mockito.mock(StopContainerCmd.class));
+            stop = backend.stop(instance);
+            queue.set(true);
+            callback.onNext(stoppedEvent());
+        }
+        pending.remove().run();
+        Assertions.assertThatThrownBy(stop::join).hasCauseInstanceOf(ComputeOutcomeException.class);
+        Mockito.verify(client, Mockito.never()).inspectContainerCmd(Mockito.anyString());
+    }
+
+    @Test
+    void rejectedInspectionLeavesOutcomeUnresolved() throws Exception {
+        AtomicBoolean reject = new AtomicBoolean();
+        try (DockerComputeBackend backend = backend(work -> {
+            if (reject.get()) {
+                throw new RejectedExecutionException("closed");
+            }
+            work.run();
+        })) {
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(Mockito.mock(StopContainerCmd.class));
+            CompletableFuture<Void> stop = backend.stop(instance);
+            reject.set(true);
+            callback.onNext(stoppedEvent());
+            Assertions.assertThatThrownBy(stop::join).hasCauseInstanceOf(ComputeOutcomeException.class)
+                    .hasRootCauseInstanceOf(RejectedExecutionException.class);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void supersededHealthInspectionDoesNotPublishAnOlderEvent() throws Exception {
+        ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        AtomicBoolean queue = new AtomicBoolean();
+        try (DockerComputeBackend backend = backend(work -> {
+            if (queue.get()) {
+                pending.add(work);
+            } else {
+                work.run();
+            }
+        })) {
+            ArgumentCaptor<Consumer<DockerContainerEvent>> captor = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(DockerContainerEvent.class), captor.capture());
+            queue.set(true);
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.UNHEALTHY));
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.HEALTHY));
+
+            pending.removeLast().run();
+            pending.removeFirst().run();
+
+            Mockito.verify(events).publish(new InstanceHealthEvent("i-1", EventAction.HEALTHY));
+            Mockito.verify(events, Mockito.never()).publish(new InstanceHealthEvent("i-1", EventAction.UNHEALTHY));
         }
     }
 
