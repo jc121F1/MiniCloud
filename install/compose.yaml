@@ -1,0 +1,47 @@
+services:
+  metadata:
+    image: amazon/dynamodb-local@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+    container_name: minicloud-dev-metadata
+    user: "${MC_UID:?}"
+    command: -jar DynamoDBLocal.jar -sharedDb -dbPath /data -disableTelemetry
+    volumes:
+      - "${MC_HOME:?}/data:/data"
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - --max-time
+        - "2"
+        - --aws-sigv4
+        - aws:amz:us-east-1:dynamodb
+        - -u
+        - dummy:dummy
+        - -H
+        - "Content-Type: application/x-amz-json-1.0"
+        - -H
+        - "X-Amz-Target: DynamoDB_20120810.ListTables"
+        - -d
+        - "{}"
+        - http://localhost:8000/
+      interval: 3s
+      timeout: 4s
+      retries: 15
+  control:
+    image: eclipse-temurin:25-jdk
+    container_name: minicloud-dev-control
+    depends_on:
+      metadata:
+        condition: service_healthy
+    environment:
+      MINICLOUD_METADATA_ENDPOINT: http://metadata:8000
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DISABLE_JMDNS: "true"
+    volumes:
+      - "${MC_HOME:?}/control.jar:/control.jar:ro"
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: java -jar /control.jar
+    ports:
+      - "127.0.0.1:7070:7070"
+      - "127.0.0.1:7071:7071"
+      - "127.0.0.1:7072:7072"

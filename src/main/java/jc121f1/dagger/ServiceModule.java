@@ -41,7 +41,8 @@ public abstract class ServiceModule {
     @Provides @Singleton
     public static DynamoDbAsyncClient dynamoDbAsyncClient(RuntimeResources resources) {
         return resources.own(DynamoDbAsyncClient.builder()
-                .endpointOverride(URI.create("http://localhost:8000"))
+                .endpointOverride(URI.create(System.getenv().getOrDefault(
+                        "MINICLOUD_METADATA_ENDPOINT", "http://localhost:8000")))
                 .region(Region.US_EAST_1)
                 .credentialsProvider(
                         StaticCredentialsProvider.create(
