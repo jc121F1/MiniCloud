@@ -1,6 +1,8 @@
 package jc121f1.e2e;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.async.ResultCallback;
+import com.github.dockerjava.api.model.Frame;
 import io.javalin.Javalin;
 import jc121f1.annotations.MiniCloudTest;
 import jc121f1.dagger.auth.AuthWebServiceComponent;
@@ -38,9 +40,14 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @MiniCloudTest
 @EnabledIfEnvironmentVariable(named = "DynamoDbLocalAvailable", matches = "True")
@@ -356,6 +363,47 @@ class InstanceServiceEndToEndTest {
                             .noneMatch(container -> container.getNames() != null
                                     && java.util.Arrays.stream(container.getNames())
                                     .anyMatch(name -> name.equals("/MiniCloud-" + instanceId))));
+        }
+    }
+
+    @Order(80)
+    @Nested class LaunchConfigurationBlock {
+        @Test
+        void containerReceivesLiteralArgumentsEnvironmentAndLinuxLimits() throws Exception {
+            String command = "printf '%s|%s|%s\\n' \"$1\" \"$2\" \"$BUILD_NAME\"; "
+                    + "cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; exec sleep infinity";
+            var request = new CreateInstanceRequest().cpu(1).memory(32).name("limits-" + UUID.randomUUID())
+                    .command("/bin/sh").args(List.of("-c", command, "fixture", "two words", "$literal"))
+                    .env(java.util.Map.of("BUILD_NAME", "local"));
+            instanceId = instanceApi.createInstance(request).getId();
+            try {
+                assertInstanceStateEventually(InstanceState.RUNNING);
+                var inspected = dockerClient.inspectContainerCmd("MiniCloud-" + instanceId).exec();
+                Assertions.assertThat(inspected.getHostConfig().getNanoCPUs()).isEqualTo(1_000_000_000L);
+                Assertions.assertThat(inspected.getHostConfig().getMemory()).isEqualTo(32L * 1024 * 1024);
+                StringBuilder output = new StringBuilder();
+                try (var callback = new ResultCallback.Adapter<Frame>() {
+                    @Override
+                    public void onNext(Frame frame) {
+                        output.append(new String(frame.getPayload(), StandardCharsets.UTF_8));
+                    }
+                }) {
+                    dockerClient.logContainerCmd(inspected.getId()).withStdOut(true).withFollowStream(false)
+                            .exec(callback);
+                    Assertions.assertThat(callback.awaitCompletion(15, TimeUnit.SECONDS)).isTrue();
+                }
+                Assertions.assertThat(output.toString()).contains("two words|$literal|local");
+                var info = dockerClient.infoCmd().exec();
+                boolean cgroupV2 = "2".equals(info.getCGroupVersion()) && !"none".equals(info.getCGroupDriver());
+                if (cgroupV2 || Boolean.parseBoolean(System.getenv("GITHUB_ACTIONS"))) {
+                    Assertions.assertThat(output.toString()).contains("100000 100000\n33554432\n");
+                    System.out.println("Verified Linux cgroup v2 limits of one CPU and 32 MiB");
+                } else {
+                    System.out.println("HostConfig checked. Kernel enforcement needs a cgroup v2 driver.");
+                }
+            } finally {
+                instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(instanceId));
+            }
         }
     }
 
