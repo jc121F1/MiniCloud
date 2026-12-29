@@ -98,6 +98,12 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
         }
     }
 
+    public static void validateLimits(int memoryMiB) {
+        if (memoryMiB < 6) {
+            throw new ValidationException("Docker needs at least 6 MiB", List.of(new FieldViolation("memory", "too_small")));
+        }
+    }
+
     @Override
     public String resolveImage(String reference) {
         requireOpen();
@@ -153,12 +159,23 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                     .createContainerCmd(pin == null ? Instance.LEGACY_IMAGE : pin)
                     .withHostConfig(
                             HostConfig.newHostConfig()
-                                    .withCpuCount((long) instance.cpu())
+                                    .withNanoCPUs(1_000_000_000L * instance.cpu())
                                     .withMemory(instance.memoryInBytes())
                     )
                     .withName(containerName)
                     .withLabels(Map.of(
                             INSTANCE_LABEL_KEY, instance.id()));
+
+            if (instance.command() != null) {
+                createCommand.withEntrypoint(instance.command());
+            }
+            if (!instance.args().isEmpty()) {
+                createCommand.withCmd(instance.args());
+            }
+            if (!instance.env().isEmpty()) {
+                createCommand.withEnv(instance.env().entrySet().stream()
+                        .map(entry -> entry.getKey() + "=" + entry.getValue()).toList());
+            }
 
             CreateContainerResponse response = createCommand.exec();
 

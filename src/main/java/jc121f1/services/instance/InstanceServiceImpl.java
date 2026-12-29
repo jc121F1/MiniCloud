@@ -330,6 +330,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         if (!Objects.equals(holder.name(), request.name())
                 || holder.cpu() != request.cpu()
                 || holder.memory() != request.memory()
+                || !Objects.equals(holder.command(), request.command())
+                || !holder.args().equals(request.args())
+                || !holder.env().equals(request.env())
                 || !Objects.equals(Boolean.TRUE.equals(holder.imageExplicit()) ? holder.image() : null, request.image())) {
             throw new ConflictException("clientToken was already used with different parameters");
         }
@@ -352,6 +355,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             CreateInstanceRequest request,
             String clientToken
     ) {
+        LaunchValidation.check(request);
+        if (computeBackend instanceof DockerComputeBackend) {
+            DockerComputeBackend.validateLimits(request.memory());
+        }
         String image = images.select(request.image());
         String digest = null;
         if (computeBackend instanceof ImageResolver resolver) {
@@ -365,6 +372,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 // Missing marker identifies historical rows. False records an omitted image even if the default moves.
                 .imageExplicit(digest == null ? null : request.image() != null)
                 .imageDigest(digest)
+                .command(request.command())
+                .args(request.args())
+                .env(request.env())
                 .cpu(request.cpu())
                 .name(request.name())
                 .memory(request.memory())

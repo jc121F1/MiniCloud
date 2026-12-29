@@ -27,6 +27,23 @@ class InstanceOwnershipTest {
     }
 
     @Test
+    void launchSettingsSurviveDynamoAndLegacyRowsKeepImageDefaults() {
+        var schema = TableSchema.fromImmutableClass(Instance.class);
+        var instance = Instance.builder().id("i-launch").command("/app")
+                .args(java.util.List.of("second", "first", ""))
+                .env(java.util.Map.of("MODE", "test", "LABEL", "two words")).build();
+        var row = new java.util.HashMap<>(schema.itemToMap(instance, true));
+        Assertions.assertThat(schema.mapToItem(row)).isEqualTo(instance);
+        row.remove("command");
+        row.remove("args");
+        row.remove("env");
+        Instance old = schema.mapToItem(row);
+        Assertions.assertThat(old.command()).isNull();
+        Assertions.assertThat(old.args()).isEmpty();
+        Assertions.assertThat(old.env()).isEmpty();
+    }
+
+    @Test
     void imagePinSurvivesStorageAndOldRowsKeepHistoricalImage() {
         TableSchema<Instance> schema = TableSchema.fromImmutableClass(Instance.class);
         Instance instance = Instance.builder().id("i-123").image("app:v1").imageExplicit(true)

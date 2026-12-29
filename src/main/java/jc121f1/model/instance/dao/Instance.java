@@ -17,6 +17,8 @@ import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbParti
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSecondaryPartitionKey;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 @Builder(toBuilder = true)
 @JsonDeserialize(builder = Instance.InstanceBuilder.class)
@@ -26,6 +28,9 @@ public record Instance(@OpenApiRequired String name,
                        @OpenApiRequired int memory,
                        @OpenApiRequired String image,
                        String imageDigest,
+                       String command,
+                       List<String> args,
+                       Map<String, String> env,
                        @JsonIgnore @OpenApiIgnore Boolean imageExplicit,
                        @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
@@ -41,6 +46,8 @@ public record Instance(@OpenApiRequired String name,
     public static final String LEGACY_IMAGE = "jc121f1/alpine";
 
     public Instance {
+        args = args == null ? List.of() : List.copyOf(args);
+        env = env == null ? Map.of() : Map.copyOf(env);
         // Rows written before image selection always used this image, independent of today's default.
         if (image == null) {
             image = LEGACY_IMAGE;

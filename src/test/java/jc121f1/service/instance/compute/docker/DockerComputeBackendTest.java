@@ -215,6 +215,21 @@ public class DockerComputeBackendTest {
         }
 
         @Test
+        void passesLiteralProcessConfigurationAndLinuxLimits() {
+            Mockito.when(instance.command()).thenReturn("/app");
+            Mockito.when(instance.args()).thenReturn(List.of("two words", "$literal"));
+            Mockito.when(instance.env()).thenReturn(Map.of("MODE", "this=that"));
+            computeBackend.create(instance).join();
+            Mockito.verify(createContainerCmd).withEntrypoint("/app");
+            Mockito.verify(createContainerCmd).withCmd(List.of("two words", "$literal"));
+            Mockito.verify(createContainerCmd).withEnv(List.of("MODE=this=that"));
+            var config = ArgumentCaptor.forClass(HostConfig.class);
+            Mockito.verify(createContainerCmd).withHostConfig(config.capture());
+            Assertions.assertThat(config.getValue().getNanoCPUs()).isEqualTo(1_000_000_000L * CPU);
+            Assertions.assertThat(config.getValue().getMemory()).isEqualTo((long) MEMORY);
+        }
+
+        @Test
         void It_should_create_the_container_with_the_instance_name() {
             computeBackend.create(instance).join();
 

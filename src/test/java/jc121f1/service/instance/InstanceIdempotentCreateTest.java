@@ -92,6 +92,51 @@ class InstanceIdempotentCreateTest {
     }
 
     @Test
+    void launchIntentUsesOrderedArgumentsAndUnorderedEnvironment() throws Exception {
+        var mapper = new ObjectMapper();
+        CreateInstanceRequest launch = mapper.readValue("""
+                {"name":"app","cpu":1,"memory":64,"clientToken":"run","command":"/bin/echo",
+                 "args":["two words","$literal"],"env":{"LANG":"C","MODE":"test"}}
+                """, CreateInstanceRequest.class);
+        Instance first = service.create(ALICE, launch);
+        Assertions.assertThat(first.command()).isEqualTo("/bin/echo");
+        Assertions.assertThat(first.args()).containsExactly("two words", "$literal");
+        Assertions.assertThat(first.env()).containsEntry("MODE", "test");
+        var reversed = new java.util.LinkedHashMap<String, String>();
+        reversed.put("MODE", "test");
+        reversed.put("LANG", "C");
+        Assertions.assertThat(service.create(ALICE, launch.toBuilder().env(reversed).build()).id())
+                .isEqualTo(first.id());
+        for (var changed : List.of(launch.toBuilder().command("/bin/date").build(),
+                launch.toBuilder().args(launch.args().reversed()).build(),
+                launch.toBuilder().env(Map.of("LANG", "C", "MODE", "other")).build(),
+                launch.toBuilder().cpu(2).build(), launch.toBuilder().memory(128).build())) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, changed)).isInstanceOf(ConflictException.class);
+        }
+        Assertions.assertThat(backend.resolutions.get()).isOne();
+    }
+
+    @Test
+    void invalidLaunchFailsBeforeResolutionWithoutEchoingValues() throws Exception {
+        var valid = request("app", 1, 64, null);
+        for (var invalid : List.of(valid.toBuilder().name("bad/name").build(),
+                valid.toBuilder().cpu(Integer.MAX_VALUE).build(), valid.toBuilder().memory(Integer.MAX_VALUE).build(),
+                valid.toBuilder().command(" ").build(), valid.toBuilder().args(List.of("x".repeat(4097))).build(),
+                valid.toBuilder().args(java.util.Collections.nCopies(17, "x".repeat(4096))).build(),
+                valid.toBuilder().env(Map.of("BAD=KEY", "private")).build(),
+                valid.toBuilder().env(Map.of("API_TOKEN", "private")).build(),
+                valid.toBuilder().env(Map.of("VALUE", "private\0")).build(),
+                new ObjectMapper().readValue("""
+                        {"name":"app","cpu":1,"memory":64,"args":[123]}
+                        """, CreateInstanceRequest.class))) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, invalid))
+                    .isInstanceOf(ValidationException.class).hasMessageNotContaining("private");
+        }
+        Assertions.assertThat(backend.resolutions.get()).isZero();
+        Assertions.assertThat(store.list().join()).isEmpty();
+    }
+
+    @Test
     void movedTagAndChangedImageNeverResolveAgainForHeldToken() {
         CreateInstanceRequest request = CreateInstanceRequest.builder().name("app").cpu(1).memory(128)
                 .image(Instance.LEGACY_IMAGE).clientToken("token").build();

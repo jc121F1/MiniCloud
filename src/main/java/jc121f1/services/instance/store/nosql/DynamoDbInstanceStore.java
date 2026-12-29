@@ -148,6 +148,11 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 || !Objects.equals(previous.imageDigest(), updated.imageDigest())) {
             throw new IllegalArgumentException("Instance image cannot change");
         }
+        if (!Objects.equals(previous.command(), updated.command())
+                || !previous.args().equals(updated.args()) || !previous.env().equals(updated.env())
+                || previous.cpu() != updated.cpu() || previous.memory() != updated.memory()) {
+            throw new IllegalArgumentException("Instance launch configuration cannot change");
+        }
         long revision = previous.revision() == null ? 1 : Math.incrementExact(previous.revision());
         Instance versioned = updated.toBuilder().revision(revision).build();
         return super.update(previous, versioned, combine(expectedRevision(previous), condition))
