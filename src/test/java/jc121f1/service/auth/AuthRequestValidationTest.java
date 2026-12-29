@@ -26,6 +26,7 @@ import jc121f1.services.auth.store.CredentialStore;
 import jc121f1.services.auth.store.SessionStore;
 import jc121f1.services.auth.store.UserStore;
 import jc121f1.services.authz.AuthorizationService;
+import jc121f1.services.authz.exceptions.AuthorizationDeniedException;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
@@ -194,6 +195,20 @@ class AuthRequestValidationTest {
             }
         }
         assertThat(post("/users/create", "{\"accountId\":\"" + ACCOUNT + "\"}", null).statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void a_denied_create_caller_gets_403_before_unknown_fields_are_validated() throws Exception {
+        startHttp();
+        Mockito.doThrow(new AuthorizationDeniedException()).when(authorization)
+                .authorize(Mockito.any(), Mockito.any(jc121f1.model.authz.ActionDefinition.class), Mockito.any());
+
+        String body = "{\"userEmail\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD
+                + "\",\"accountId\":\"" + ACCOUNT + "\",\"unknownField\":1}";
+        HttpResponse<String> reply = post("/users/create", body, TOKEN);
+
+        assertThat(reply.statusCode()).isEqualTo(403);
+        Mockito.verify(users, Mockito.never()).create(Mockito.any());
     }
 
     @Test

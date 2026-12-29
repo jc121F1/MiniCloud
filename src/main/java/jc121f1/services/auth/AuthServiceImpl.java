@@ -116,6 +116,7 @@ public class AuthServiceImpl implements AuthService {
 
     private User createUserInternal(CreateUserRequest createUserRequest) {
         requireRequest(createUserRequest);
+        requireValidShape(createUserRequest);
         requireText(createUserRequest.userEmail(), "email");
         requireText(createUserRequest.password(), "password");
         if (createUserRequest.accountId() != null) {
@@ -426,6 +427,12 @@ public class AuthServiceImpl implements AuthService {
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new RequestValidationException(List.of(new FieldViolation(field, "required")));
+        }
+    }
+
+    private static void requireValidShape(CreateUserRequest request) {
+        if (request.invalidShape()) {
+            throw new RequestValidationException(List.of(new FieldViolation("request", "invalid_format")));
         }
     }
 
