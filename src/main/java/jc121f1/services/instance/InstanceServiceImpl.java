@@ -521,6 +521,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                     while (cause instanceof CompletionException && cause.getCause() != null) {
                         cause = cause.getCause();
                     }
+                    if (cause instanceof CancellationException || cause instanceof TimeoutException) {
+                        // The command can still take effect. Only an observation can resolve this intent.
+                        return null;
+                    }
                     if (cause instanceof ComputeOutcomeException outcome) {
                         if (outcome.observedStatus() == null) {
                             return null;

@@ -323,8 +323,11 @@ public class DockerComputeBackend implements ComputeBackend {
             ComputeStatus observed;
             try {
                 InspectContainerResponse response = dockerClient.inspectContainerCmd(containerId).exec();
-                observed = Boolean.TRUE.equals(response.getState().getRunning())
-                        ? ComputeStatus.RUNNING : ComputeStatus.STOPPED;
+                Boolean running = response.getState().getRunning();
+                if (running == null) {
+                    throw new IllegalStateException("Docker inspection omitted the running state");
+                }
+                observed = running ? ComputeStatus.RUNNING : ComputeStatus.STOPPED;
             } catch (NotFoundException missing) {
                 observed = ComputeStatus.MISSING;
             }

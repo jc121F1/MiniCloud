@@ -5,6 +5,7 @@ import jc121f1.model.auth.dao.Session;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.api.request.StartInstanceRequest;
+import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
@@ -90,6 +91,22 @@ class InstanceLifecycleFailureTest {
 
         service.start(caller, startRequest());
 
+        Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void cancelledStopRetainsTheOriginalStopReservation() {
+        Instance running = stopped.toBuilder().state(InstanceState.RUNNING).build();
+        Instance stopping = running.toBuilder().state(InstanceState.STOPPING).revision(2L).build();
+        Mockito.when(store.get("i-1")).thenReturn(CompletableFuture.completedFuture(Optional.of(running)));
+        Mockito.when(store.update(Mockito.any(), Mockito.any())).thenReturn(CompletableFuture.completedFuture(stopping));
+        CompletableFuture<Void> operation = new CompletableFuture<>();
+        Mockito.when(backend.stop(stopping)).thenReturn(operation);
+
+        service.stop(caller, StopInstanceRequest.builder().instanceId("i-1").build());
+        operation.cancel(false);
+
+        Mockito.verify(backend).stop(stopping);
         Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
     }
 

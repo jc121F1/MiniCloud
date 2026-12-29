@@ -27,13 +27,14 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 class DockerBackendEventLifecycleTest {
     private final DockerClient client = Mockito.mock(DockerClient.class);
     private final EventBus events = Mockito.mock(EventBus.class);
     private final Instance instance = Mockito.mock(Instance.class);
-    private final AtomicBoolean containerRunning = new AtomicBoolean(true);
+    private final AtomicReference<Boolean> containerRunning = new AtomicReference<>(true);
     private DockerEventListener listener;
     private ResultCallback.Adapter<Event> callback;
 
@@ -52,6 +53,42 @@ class DockerBackendEventLifecycleTest {
             callback.onNext(stoppedEvent());
             Assertions.assertThat(retry).isCompleted();
             Mockito.verify(command, Mockito.times(2)).exec();
+        }
+    }
+
+    @Test
+    void streamLossDuringStopWaitsForCommandAndInspectsItsLateResult() throws Exception {
+        try (DockerComputeBackend backend = backend(Runnable::run)) {
+            StopContainerCmd command = Mockito.mock(StopContainerCmd.class);
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(command);
+            Mockito.doAnswer(call -> {
+                callback.onError(new IllegalStateException("stream disconnected"));
+                Mockito.verify(client, Mockito.never()).inspectContainerCmd(Mockito.anyString());
+                containerRunning.set(false);
+                return null;
+            }).when(command).exec();
+
+            backend.stop(instance).join();
+
+            Mockito.verify(client).inspectContainerCmd("container-1");
+            Assertions.assertThat(backend.describeStatuses(List.of(instance)))
+                    .containsEntry("i-1", jc121f1.model.instance.ComputeStatus.STOPPED);
+        }
+    }
+
+    @Test
+    void incompleteInspectionCannotConfirmAStop() throws Exception {
+        try (DockerComputeBackend backend = backend(Runnable::run)) {
+            StopContainerCmd command = Mockito.mock(StopContainerCmd.class);
+            Mockito.when(client.stopContainerCmd("container-1")).thenReturn(command);
+            containerRunning.set(null);
+
+            CompletableFuture<Void> result = backend.stop(instance);
+            callback.onNext(stoppedEvent());
+
+            Assertions.assertThatThrownBy(result::join).hasRootCauseMessage("Docker inspection omitted the running state");
+            Assertions.assertThat(backend.describeStatuses(List.of(instance)))
+                    .containsEntry("i-1", jc121f1.model.instance.ComputeStatus.RUNNING);
         }
     }
 
