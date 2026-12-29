@@ -407,6 +407,77 @@ class InstanceServiceEndToEndTest {
         }
     }
 
+    @Order(90)
+    @Nested class LoopbackPublishingBlock {
+        @Test
+        void automaticPort() throws Exception {
+            checkPort(null);
+        }
+
+        @Test
+        void fixedPort() throws Exception {
+            int port;
+            try (var probe = new ServerSocket()) {
+                probe.bind(new InetSocketAddress("127.0.0.1", 0));
+                port = probe.getLocalPort();
+            }
+            checkPort(port);
+        }
+
+        private void checkPort(Integer requestedPort) throws Exception {
+            var request = new CreateInstanceRequest().cpu(1).memory(32).name("echo-" + UUID.randomUUID())
+                    .clientToken(UUID.randomUUID().toString()).containerPort(8123).hostPort(requestedPort)
+                    .command("/bin/busybox").args(List.of("nc", "-lk", "-p", "8123", "-e", "/bin/cat"));
+            var created = instanceApi.createInstance(request);
+            instanceId = created.getId();
+            int assigned;
+            try {
+                assertInstanceStateEventually(InstanceState.RUNNING);
+                var described = instanceApi.describeInstance(new GetInstanceRequest().instanceId(instanceId));
+                Assertions.assertThat(described.getHostAddress()).isEqualTo("127.0.0.1");
+                Assertions.assertThat(described.getHostPort()).isEqualTo(requestedPort);
+                assigned = described.getAssignedHostPort();
+                Assertions.assertThat(assigned).isBetween(1024, 65535);
+                if (requestedPort != null) {
+                    Assertions.assertThat(assigned).isEqualTo(requestedPort);
+                }
+                var bindings = dockerClient.inspectContainerCmd("MiniCloud-" + instanceId)
+                        .exec().getNetworkSettings().getPorts().getBindings();
+                var published = bindings.get(com.github.dockerjava.api.model.ExposedPort.tcp(8123));
+                Assertions.assertThat(published).hasSize(1);
+                Assertions.assertThat(published[0].getHostIp()).isEqualTo("127.0.0.1");
+                Assertions.assertThat(published[0].getHostPortSpec()).isEqualTo(Integer.toString(assigned));
+                var replay = instanceApi.createInstance(request);
+                Assertions.assertThat(replay.getId()).isEqualTo(instanceId);
+                Assertions.assertThat(replay.getAssignedHostPort()).isEqualTo(assigned);
+                Assertions.assertThatExceptionOfType(ApiException.class)
+                        .isThrownBy(() -> instanceApi.createInstance(request.containerPort(8124)))
+                        .satisfies(exception -> Assertions.assertThat(exception.getCode()).isEqualTo(409));
+                Assertions.assertThatExceptionOfType(ApiException.class)
+                        .isThrownBy(() -> instanceApi.createInstance(request.name("other-" + UUID.randomUUID())
+                                .clientToken(UUID.randomUUID().toString()).hostPort(assigned)))
+                        .satisfies(exception -> Assertions.assertThat(exception.getCode()).isEqualTo(409));
+                Awaitility.await().atMost(Duration.ofSeconds(15)).ignoreExceptions().until(() -> {
+                    try (var socket = new Socket()) {
+                        socket.connect(new InetSocketAddress("127.0.0.1", assigned), 1000);
+                        socket.setSoTimeout(1000);
+                        socket.getOutputStream().write(42);
+                        return socket.getInputStream().read() == 42;
+                    }
+                });
+            } finally {
+                instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(instanceId));
+            }
+            Awaitility.await().atMost(Duration.ofSeconds(15)).ignoreExceptions().until(() -> {
+                try (var probe = new ServerSocket()) {
+                    probe.setReuseAddress(true);
+                    probe.bind(new InetSocketAddress("127.0.0.1", assigned));
+                    return true;
+                }
+            });
+        }
+    }
+
     @SneakyThrows
     private void assertInstanceStateEventually(InstanceState expectedState) {
         Awaitility.await("instance " + instanceId + " to become " + expectedState)
