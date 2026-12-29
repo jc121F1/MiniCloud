@@ -12,9 +12,16 @@ import jc121f1.wbs.exceptions.customererrors.ForbiddenError;
 
 import javax.inject.Inject;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 public class MiniCloudExceptionMapper {
+
+    private static final String RENDERER = MiniCloudExceptionMapper.class.getName() + ".renderer";
+
+    public static void renderWith(Context ctx, BiConsumer<Context, CustomerFacingError> renderer) {
+        ctx.attribute(RENDERER, renderer);
+    }
 
     private final Map<Class<? extends RuntimeException>,
             Function<String, CustomerFacingError>> exceptionMap = Map.of(
@@ -34,6 +41,11 @@ public class MiniCloudExceptionMapper {
 
     public void mapException(Exception e, Context ctx) {
         CustomerFacingError translated = translate(e);
+        BiConsumer<Context, CustomerFacingError> renderer = ctx.attribute(RENDERER);
+        if (renderer != null) {
+            renderer.accept(ctx, translated);
+            return;
+        }
         ctx.status(translated.getStatusCode());
         ctx.json(translated);
     }

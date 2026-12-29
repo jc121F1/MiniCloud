@@ -131,6 +131,75 @@ class InstanceAuthzIntegrationTest {
     }
 
     @Test
+    void v1CorrelatesErrorsWithoutTrustingCallerIdsOrChangingLegacyResponses() throws Exception {
+        String path = "/v1/instances";
+        var spoof = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path))
+                .header("X-Request-ID", "synthetic-marker").GET().build();
+        var denied = client.send(spoof, HttpResponse.BodyHandlers.ofString());
+        checkError(denied, 401, false);
+        var allowed = send("GET", path + "/" + FIRST.id(), "", "owner-token");
+        Assertions.assertThat(allowed.statusCode()).isEqualTo(200);
+        Assertions.assertThat(requestId(allowed)).isNotEqualTo(requestId(denied));
+        checkError(send("GET", path + "/" + FIRST.id(), "", "member-token"), 403, false);
+        checkError(send("POST", path, "{synthetic-marker", "owner-token"), 400, false);
+        checkError(send("POST", path, "synthetic-marker", "owner-token", "text/plain"), 415, false);
+        Mockito.when(instances.get("i-synthetic-marker")).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+        checkError(send("GET", path + "/i-synthetic-marker", "", "owner-token"), 404, false);
+        var legacy = send("GET", "/instances", "", null);
+        Assertions.assertThat(legacy.statusCode()).isEqualTo(401);
+        Assertions.assertThat(legacy.headers().firstValue("X-Request-ID")).isEmpty();
+        Assertions.assertThat(legacy.body()).doesNotContain("requestId", "recovery", "outcomeUnknown");
+    }
+
+    @Test
+    void v1PreservesHttpBodyRejectionsBeforeMutation() throws Exception {
+        String large = " ".repeat(1_100_000);
+        checkError(send("POST", "/v1/instances", large, "owner-token"), 413, false);
+        checkError(send("DELETE", "/v1/instances/" + FIRST.id(), large, "owner-token"), 413, false);
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    @Test
+    void v1DistinguishesUncertainWritesFromFailedReads() throws Exception {
+        String path = "/v1/instances/" + FIRST.id();
+        Mockito.when(instances.get(FIRST.id())).thenThrow(new IllegalStateException("synthetic-marker"));
+        Mockito.when(instances.get(FIRST.id(), true)).thenThrow(new IllegalStateException("synthetic-marker"));
+        var read = send("GET", path, "", "owner-token");
+        checkError(read, 500, false);
+        Assertions.assertThat(read.body()).contains("Retry the read");
+        var write = send("POST", path + "/start", "", "owner-token");
+        checkError(write, 500, true);
+        Assertions.assertThat(write.body()).contains("Check instance state");
+        Mockito.when(instances.getByClientToken(ACCOUNT, "synthetic-marker"))
+                .thenThrow(new IllegalStateException("synthetic-marker"));
+        var create = send("POST", "/v1/instances", """
+                {"name":"demo","cpu":1,"memory":32,"clientToken":"synthetic-marker"}
+                """, "owner-token");
+        checkError(create, 500, true);
+        Assertions.assertThat(create.body()).contains("original clientToken", "unchanged parameters");
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    private static String requestId(HttpResponse<String> response) {
+        String id = response.headers().firstValue("X-Request-ID").orElseThrow();
+        Assertions.assertThat(java.util.UUID.fromString(id).toString()).isEqualTo(id);
+        return id;
+    }
+
+    private static void checkError(HttpResponse<String> response, int status, boolean unknown) throws Exception {
+        Assertions.assertThat(response.statusCode()).isEqualTo(status);
+        Assertions.assertThat(response.body()).doesNotContain("synthetic-marker");
+        var error = new ObjectMapper().readTree(response.body());
+        Assertions.assertThat(error.path("statusCode").asInt()).isEqualTo(status);
+        Assertions.assertThat(error.path("message").asText()).isNotBlank();
+        Assertions.assertThat(error.path("fields").isArray()).isTrue();
+        Assertions.assertThat(error.path("requestId").asText()).isEqualTo(requestId(response));
+        Assertions.assertThat(error.path("outcomeUnknown").isBoolean()).isTrue();
+        Assertions.assertThat(error.path("outcomeUnknown").asBoolean()).isEqualTo(unknown);
+        Assertions.assertThat(error.path("recovery").asText()).isNotBlank();
+    }
+
+    @Test
     void v1DescribeUsesOnlyThePathIdAndEnforcesStoredOwnership() throws Exception {
         String path = "/v1/instances/" + FIRST.id();
         Assertions.assertThat(send("GET", path, "", null).statusCode()).isEqualTo(401);
@@ -304,6 +373,8 @@ class InstanceAuthzIntegrationTest {
         var deleted = send("DELETE", path, "", "owner-token");
         Assertions.assertThat(deleted.statusCode()).isEqualTo(204);
         Assertions.assertThat(deleted.body()).isEmpty();
+        Assertions.assertThat(List.of(requestId(started), requestId(stopped), requestId(deleted)))
+                .doesNotHaveDuplicates();
         Mockito.verify(backend).delete(Mockito.any());
         Mockito.verify(instances).delete(Mockito.any());
         Mockito.verify(instances, Mockito.never()).getByName(Mockito.anyString());
@@ -366,7 +437,7 @@ class InstanceAuthzIntegrationTest {
             boolean delete = action.equals("Delete");
             String endpoint = delete ? path : path + "/" + action.toLowerCase(java.util.Locale.ROOT);
             var response = send(delete ? "DELETE" : "POST", endpoint, "", "member-token");
-            Assertions.assertThat(response.statusCode()).isEqualTo(409);
+            checkError(response, 409, false);
             Assertions.assertThat(response.body()).contains("Instance operation conflicts")
                     .doesNotContain("STOPPING", FIRST.id(), FIRST.name());
         }
