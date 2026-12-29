@@ -131,7 +131,7 @@ public class DockerEventListener implements AutoCloseable {
                 super.onStart(stream);
                 if (closed.get() || thisGeneration != generation) {
                     try {
-                        close();
+                        super.close();
                     } catch (IOException failure) {
                         throw new UncheckedIOException(failure);
                     }
