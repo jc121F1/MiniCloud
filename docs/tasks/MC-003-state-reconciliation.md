@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-003
-status: approved
+status: in_progress
 priority: P0
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch)."
+owner: coordinator
+assigned_to: coordinator
+ecosystem: Codex
+approval_record: "2026-12-11 Jack approved written P0 scope. 2026-12-29 Jack accepted MC-002 and explicitly requested MC-003."
 depends_on: [MC-002]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [src/main/java/jc121f1/services/instance/**, src/test/java/jc121f1/service/instance/**, docs/instance-lifecycle.md]
+branch: codex/mc003-reconciliation
+base_commit: e18c85d01e6189fcb22783526d11ec7be9226924
+worktree: /tmp/mc003
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Coordinator selects worker and fills assignment fields before in_progress."
+next_action: "Implement and verify periodic reconciliation."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
 # Add instance state reconciliation loop
 
@@ -51,7 +51,9 @@ Builds on [the lifecycle reliability design](../lifecycle-reliability-design.md)
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+2026-12-29 Coordinator owns implementation and isolated infrastructure verification on the branch and paths above.
+
+Originally proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
 
 ## Blocker
 None.

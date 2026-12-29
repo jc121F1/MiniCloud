@@ -6,7 +6,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | --- | --- | --- | --- | --- |
 | [MC-001](tasks/MC-001-agent-workflow.md) | review | P2 | coordinator / Codex | Adapt Pocket Kaiju's agent workflow to MiniCloud |
 | [MC-002](tasks/MC-002-lifecycle-reliability-checkpoints.md) | done | P0 | recovery / Codex | Implement lifecycle reliability checkpoints |
-| [MC-003](tasks/MC-003-state-reconciliation.md) | approved | P0 | unassigned | Add instance state reconciliation loop |
+| [MC-003](tasks/MC-003-state-reconciliation.md) | in_progress | P0 | coordinator / Codex | Add instance state reconciliation loop |
 | [MC-004](tasks/MC-004-instance-authz-ownership-tenancy.md) | approved | P0 | unassigned | Enforce per-instance authorization, ownership and tenancy |
 | [MC-005](tasks/MC-005-api-v1-consistency.md) | review | P0 | api / Codex | Introduce API v1 consistency pass |
 | [MC-006](tasks/MC-006-repo-hygiene-and-license.md) | approved | P0 | unassigned | Commit the workflow files and add a licence |
