@@ -6,6 +6,7 @@ import jc121f1.model.instance.InstanceState;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.docker.EventAction;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
 import jc121f1.services.instance.store.InstanceStore;
@@ -70,6 +71,32 @@ class InstanceStartupTest {
             startup.get(2, TimeUnit.SECONDS);
         } finally {
             rows.complete(List.of());
+            service.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void healthCannotRestoreMissingInstanceBeforeStartupChecksThePin() throws Exception {
+        Instance missing = Instance.builder().id("i-1").state(InstanceState.MISSING)
+                .imageDigest("sha256:" + "a".repeat(64)).build();
+        CompletableFuture<List<Instance>> scan = new CompletableFuture<>();
+        Mockito.when(store.list()).thenReturn(scan);
+        Mockito.when(store.get("i-1")).thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(missing)));
+        Mockito.when(backend.describeStatuses(List.of(missing)))
+                .thenReturn(Map.of("i-1", ComputeStatus.IMAGE_MISMATCH));
+        CompletableFuture<Void> startup = CompletableFuture.runAsync(service::initialize);
+        try {
+            Mockito.verify(store, Mockito.timeout(2000)).list();
+            ArgumentCaptor<Consumer<InstanceHealthEvent>> consumer = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(InstanceHealthEvent.class), consumer.capture());
+            consumer.getValue().accept(new InstanceHealthEvent("i-1", EventAction.HEALTHY));
+            scan.complete(List.of(missing));
+            startup.get(2, TimeUnit.SECONDS);
+            Mockito.verify(backend).describeStatuses(List.of(missing));
+            Mockito.verifyNoMoreInteractions(store, backend);
+        } finally {
+            scan.complete(List.of(missing));
             service.close();
         }
     }

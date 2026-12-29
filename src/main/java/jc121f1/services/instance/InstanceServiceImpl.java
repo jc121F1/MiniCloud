@@ -67,6 +67,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private final LifecycleActivity activity = new LifecycleActivity();
     private InstanceReconciler reconciler;
     private boolean initialized;
+    private volatile boolean startupInventoryChecked;
     private boolean subscribed;
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
@@ -698,7 +699,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void handleHealthEvent(InstanceHealthEvent event) {
-        if (closed) {
+        // Startup discovery knows labels before it can check the durable image pins.
+        if (closed || !startupInventoryChecked) {
             return;
         }
         switch (event.action()) {
@@ -762,10 +764,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireRecoveryActive();
         return instanceStore.list().thenCompose(instances -> {
             requireRecoveryActive();
-            if (instances.isEmpty()) {
-                return CompletableFuture.completedFuture(null);
-            }
-            Map<String, ComputeStatus> statuses = computeBackend.describeStatuses(instances);
+            Map<String, ComputeStatus> statuses = instances.isEmpty()
+                    ? Map.of() : computeBackend.describeStatuses(instances);
+            startupInventoryChecked = true;
             CompletableFuture<Void> recovery = CompletableFuture.completedFuture(null);
             for (Instance instance : instances) {
                 recovery = recovery.thenCompose(ignored -> {
