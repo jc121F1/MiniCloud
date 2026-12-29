@@ -40,7 +40,7 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = CreateUserRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = User.class)))
     public void createUser(@NotNull Context ctx) {
-        CreateUserRequest request = ctx.bodyAsClass(CreateUserRequest.class);
+        CreateUserRequest request = AuthRequestBody.read(ctx, CreateUserRequest.class);
         User user = request.accountId() == null ? service.createUser(request)
                 : service.createUser(AuthContext.require(ctx), request);
         ctx.json(user);
@@ -51,7 +51,7 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = GetUserRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = User.class)))
     public void getUser(@NotNull Context ctx) {
-        ctx.json(service.getUser(AuthContext.require(ctx), ctx.bodyAsClass(GetUserRequest.class)));
+        ctx.json(service.getUser(AuthContext.require(ctx), AuthRequestBody.read(ctx, GetUserRequest.class)));
     }
 
     @OpenApi(summary = "Delete specified user", operationId = "deleteUser", path = "/users/delete",
@@ -59,7 +59,7 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = DeleteUserRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = User.class)))
     public void deleteUser(@NotNull Context ctx) {
-        ctx.json(service.deleteUser(AuthContext.require(ctx), ctx.bodyAsClass(DeleteUserRequest.class)));
+        ctx.json(service.deleteUser(AuthContext.require(ctx), AuthRequestBody.read(ctx, DeleteUserRequest.class)));
     }
 
     @OpenApi(summary = "Transfer account ownership", operationId = "transferOwnership",
@@ -67,7 +67,8 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = TransferOwnershipRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Account.class)))
     public void transferOwnership(@NotNull Context ctx) {
-        ctx.json(service.transferOwnership(AuthContext.require(ctx), ctx.bodyAsClass(TransferOwnershipRequest.class)));
+        ctx.json(service.transferOwnership(AuthContext.require(ctx),
+                AuthRequestBody.read(ctx, TransferOwnershipRequest.class)));
     }
 
     @OpenApi(summary = "Login to specified user", operationId = "login", path = "/users/login",
@@ -75,7 +76,7 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = LoginRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Session.class)))
     public void login(@NotNull Context ctx) {
-        ctx.json(service.login(ctx.bodyAsClass(LoginRequest.class)));
+        ctx.json(service.login(AuthRequestBody.read(ctx, LoginRequest.class)));
     }
 
     @OpenApi(summary = "GenerateCredential credential operation", operationId = "generateCredential",
@@ -83,7 +84,7 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = GenerateCredentialRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = PublicFacingCredential.class)))
     public void generateCredential(@NotNull Context ctx) {
-        ctx.json(service.generateCredential(ctx.bodyAsClass(GenerateCredentialRequest.class)));
+        ctx.json(service.generateCredential(AuthRequestBody.read(ctx, GenerateCredentialRequest.class)));
     }
 
     @OpenApi(summary = "ExchangeServiceCredential credential operation", operationId = "exchangeServiceCredential",
@@ -91,7 +92,8 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = ExchangeServiceCredentialRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Session.class)))
     public void exchangeServiceCredential(@NotNull Context ctx) {
-        ctx.json(service.exchangeServiceCredential(ctx.bodyAsClass(ExchangeServiceCredentialRequest.class)));
+        ctx.json(service.exchangeServiceCredential(
+                AuthRequestBody.read(ctx, ExchangeServiceCredentialRequest.class)));
     }
 
     @OpenApi(summary = "InvalidateCredential credential operation", operationId = "invalidateCredential",
@@ -99,7 +101,8 @@ public final class AuthHandlers {
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = InvalidateCredentialRequest.class)),
             responses = @OpenApiResponse(status = "204"))
     public void invalidateCredential(@NotNull Context ctx) {
-        service.invalidateCredential(AuthContext.require(ctx), ctx.bodyAsClass(InvalidateCredentialRequest.class));
+        service.invalidateCredential(AuthContext.require(ctx),
+                AuthRequestBody.read(ctx, InvalidateCredentialRequest.class));
         ctx.status(204);
     }
 }
