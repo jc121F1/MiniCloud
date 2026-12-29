@@ -239,6 +239,21 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         }
     }
 
+    // V1 targets the primary key only. A missing ID must never select a different row by name.
+    private void mutateById(AuthenticatedSession caller, String instanceId, Consumer<Instance> mutation) {
+        Objects.requireNonNull(caller, "caller");
+        requireOpen();
+        validateIdentifierRequest(new GetInstanceRequest(instanceId, null));
+        Instance target = instanceStore.get(instanceId, true).join()
+                .orElseThrow(() -> new ResourceNotFoundException("Instance not found: " + instanceId));
+        try {
+            mutation.accept(target);
+        } catch (ConflictException conflict) {
+            // A principal allowed to mutate this resource may lack permission to describe its state.
+            throw new ConflictException("Instance operation conflicts with the current configuration or state");
+        }
+    }
+
     private Instance get(String identifier) {
         Optional<Instance> instance = instanceStore.get(identifier).join();
 
@@ -493,16 +508,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance delete(AuthenticatedSession caller, DeleteInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance remove;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        remove = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return deleteInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void deleteById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> deleteInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance deleteInstanceForCaller(AuthenticatedSession caller, Instance remove, String identifier) {
         authorize(caller, InstanceAction.DELETE, remove);
         if (!remove.state().isDeletable()) {
             throw new ConflictException("Instance {" + identifier + "} has an operation in progress. "
@@ -543,16 +559,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance stop(AuthenticatedSession caller, StopInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance stop;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        stop = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return stopInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void stopById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> stopInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance stopInstanceForCaller(AuthenticatedSession caller, Instance stop, String identifier) {
         authorize(caller, InstanceAction.STOP, stop);
 
         activity.enter(stop.id());
@@ -576,16 +593,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance start(AuthenticatedSession caller, StartInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance start;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        start = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return startInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void startById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> startInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance startInstanceForCaller(AuthenticatedSession caller, Instance start, String identifier) {
         authorize(caller, InstanceAction.START, start);
         activity.enter(start.id());
         try {

@@ -11,6 +11,7 @@ import jc121f1.wbs.handlers.instance.InstanceHandlers;
 
 import javax.inject.Inject;
 
+import static io.javalin.apibuilder.ApiBuilder.delete;
 import static io.javalin.apibuilder.ApiBuilder.get;
 import static io.javalin.apibuilder.ApiBuilder.path;
 import static io.javalin.apibuilder.ApiBuilder.post;
@@ -55,6 +56,9 @@ public class InstanceWebService extends WebService {
                     get(handlers::listV1);
                     post(handlers::createV1);
                     get("{instanceId}", handlers::getV1);
+                    post("{instanceId}/start", handlers::startV1);
+                    post("{instanceId}/stop", handlers::stopV1);
+                    delete("{instanceId}", handlers::deleteV1);
                 });
 
                 path("instances", () -> {

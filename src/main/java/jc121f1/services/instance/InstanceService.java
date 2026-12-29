@@ -23,4 +23,10 @@ public interface InstanceService {
     Instance stop(AuthenticatedSession caller, StopInstanceRequest request);
 
     Instance start(AuthenticatedSession caller, StartInstanceRequest request);
+
+    void startById(AuthenticatedSession caller, String instanceId);
+
+    void stopById(AuthenticatedSession caller, String instanceId);
+
+    void deleteById(AuthenticatedSession caller, String instanceId);
 }
