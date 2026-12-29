@@ -12,8 +12,6 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,9 +45,15 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
     private static final String INVALID_STRING = "\u0000";
 
     public CreateInstanceRequest {
-        // Retain invalid null elements until validation, which runs after authorization.
-        args = args == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(args));
-        env = env == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(env));
+        // Convert null elements to invalid input for validation after authorization.
+        args = args == null ? List.of() : List.copyOf(args.stream()
+                .map(value -> value == null ? INVALID_STRING : value).toList());
+        Map<String, String> entries = new LinkedHashMap<>();
+        if (env != null) {
+            env.forEach((key, value) -> entries.put(key == null ? INVALID_STRING : key,
+                    value == null ? INVALID_STRING : value));
+        }
+        env = Map.copyOf(entries);
     }
 
     public static class WholeNumberDeserializer extends JsonDeserializer<Integer> {

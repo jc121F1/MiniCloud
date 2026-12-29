@@ -362,10 +362,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             String clientToken
     ) {
         LaunchValidation.check(request);
-        if (computeBackend instanceof DockerComputeBackend) {
-            DockerComputeBackend.validateLimits(request.memory());
-        }
         String image = images.select(request.image());
+        if (computeBackend instanceof DockerComputeBackend docker) {
+            docker.validateLimits(request.cpu(), request.memory());
+        }
         String digest = null;
         if (computeBackend instanceof ImageResolver resolver) {
             digest = Objects.requireNonNull(resolver.resolveImage(image), "Missing image digest");
@@ -424,25 +424,36 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             requireOpen();
             return computeBackend.start(createdInstance);
         });
-        if (createdInstance.containerPort() == null) {
-            observeOperation(createdInstance, launch, InstanceState.RUNNING);
+        launchAndObserve(createdInstance, launch, true);
+    }
+
+    private void launchAndObserve(Instance instance, Supplier<CompletableFuture<Void>> launch, boolean creating) {
+        if (instance.containerPort() == null) {
+            observeOperation(instance, launch, InstanceState.RUNNING);
             return;
         }
         // Docker binds on start. Do not acknowledge a published endpoint before learning the bind outcome.
         try {
-            trackOperation(createdInstance, () -> invokeBackend(launch).handle((ignored, failure) -> {
+            trackOperation(instance, () -> invokeBackend(launch).handle((ignored, failure) -> {
                 if (failure != null && operationFailure(failure) instanceof PortAllocator.BindConflict) {
                     requireOpen();
+                    if (!creating) {
+                        // Preserve the stopped container, its allocation and the original client token.
+                        return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STOPPED).build())
+                                .thenCompose(restored -> CompletableFuture.<Void>failedFuture(
+                                        new ConflictException("Host port is already in use")));
+                    }
                     // Reserve cleanup conditionally before touching the newly created container. A failed
                     // cleanup leaves DELETING, so restart can finish releasing all three unique locks.
-                    return instanceStore.update(createdInstance, createdInstance.toBuilder()
+                    return instanceStore.update(instance, instance.toBuilder()
                                     .state(InstanceState.DELETING).build())
                             .thenCompose(reserved -> deleteReservedInstance(reserved, false))
-                            .thenRun(() -> { throw new ConflictException("Host port is already in use"); });
+                            .thenCompose(deleted -> CompletableFuture.<Void>failedFuture(
+                                    new ConflictException("Host port is already in use")));
                 }
                 CompletableFuture<Void> result = failure == null ? CompletableFuture.completedFuture(null)
                         : CompletableFuture.failedFuture(failure);
-                return observeOperation(createdInstance, result, InstanceState.RUNNING, false);
+                return observeOperation(instance, result, InstanceState.RUNNING, false);
             }).thenCompose(result -> result)).join();
         } catch (CompletionException error) {
             throw operationFailure(error);
@@ -581,7 +592,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void startInstance(Instance instance) {
-        observeOperation(instance, () -> computeBackend.start(instance), InstanceState.RUNNING);
+        launchAndObserve(instance, () -> computeBackend.start(instance), false);
     }
 
     private void authorize(AuthenticatedSession caller, InstanceAction action, Instance instance) {

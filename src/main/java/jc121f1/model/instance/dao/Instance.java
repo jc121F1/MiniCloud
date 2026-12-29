@@ -50,7 +50,12 @@ public record Instance(@OpenApiRequired String name,
     public static final String LEGACY_IMAGE = "jc121f1/alpine";
 
     public Instance {
-        hostAddress = assignedHostPort == null ? null : "127.0.0.1";
+        if (hostAddress != null && (assignedHostPort == null || !"127.0.0.1".equals(hostAddress))) {
+            throw new IllegalArgumentException("Only loopback port mappings are supported");
+        }
+        if (assignedHostPort != null) {
+            hostAddress = "127.0.0.1";
+        }
         args = args == null ? List.of() : List.copyOf(args);
         env = env == null ? Map.of() : Map.copyOf(env);
         // Rows written before image selection always used this image, independent of today's default.

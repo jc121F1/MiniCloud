@@ -106,9 +106,17 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
         }
     }
 
-    public static void validateLimits(int memoryMiB) {
+    public void validateLimits(int cpu, int memoryMiB) {
+        requireOpen();
         if (memoryMiB < 6) {
             throw new ValidationException("Docker needs at least 6 MiB", List.of(new FieldViolation("memory", "too_small")));
+        }
+        Integer available = dockerClient.infoCmd().exec().getNCPU();
+        if (available == null || available <= 0) {
+            throw new IllegalStateException("Docker did not report CPU capacity");
+        }
+        if (cpu > available) {
+            throw new ValidationException("CPU limit exceeds host capacity", List.of(new FieldViolation("cpu", "too_large")));
         }
     }
 
@@ -256,13 +264,13 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
                     command.run();
                 }
             }, computeExecutor);
-            commandCompletion.whenComplete((ignored, failure) -> {
-                if (failure != null) {
-                    event.completeExceptionally(failure);
-                }
-            });
-            commandCompletion.handle((ignored, failure) -> null)
-                    .thenCompose(ignored -> {
+            commandCompletion.handle((ignored, failure) -> failure)
+                    .thenCompose(commandFailure -> {
+                        if (commandFailure != null) {
+                            // A timed-out event cannot be completed again. Keep the command's own failure.
+                            event.completeExceptionally(commandFailure);
+                            return resolveCommand(containerId, expected, commandFailure, false);
+                        }
                         // A pending wait may complete on the event listener or the shared timeout thread.
                         boolean dispatchInspection = !event.isDone();
                         return event.handle((received, failure) -> failure)

@@ -10,6 +10,8 @@ import jc121f1.model.instance.ComputeStatus;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
+import jc121f1.model.instance.api.request.StartInstanceRequest;
+import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
@@ -122,6 +124,27 @@ class InstanceIdempotentCreateTest {
         Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(original.id());
         backend.bindConflict = false;
         Assertions.assertThat(service.create(ALICE, launch).assignedHostPort()).isEqualTo(5050);
+    }
+
+    @Test
+    void occupiedPortOnRestartKeepsTheStoppedContainerAndCanRetry() {
+        var launch = request("app", 1, 64, "retry").toBuilder().containerPort(80).hostPort(5050).build();
+        Instance created = service.create(ALICE, launch);
+        service.stop(ALICE, StopInstanceRequest.builder().instanceId(created.id()).build());
+        var start = StartInstanceRequest.builder().instanceId(created.id()).build();
+        backend.bindConflict = true;
+        Assertions.assertThatThrownBy(() -> service.start(ALICE, start))
+                .isInstanceOf(ConflictException.class).hasMessage("Host port is already in use");
+        Instance stopped = service.create(ALICE, launch);
+        Assertions.assertThat(stopped.state()).isEqualTo(InstanceState.STOPPED);
+        Assertions.assertThat(stopped.id()).isEqualTo(created.id());
+        Assertions.assertThat(stopped.assignedHostPort()).isEqualTo(5050);
+        backend.bindConflict = false;
+        service.start(ALICE, start);
+        Assertions.assertThat(service.create(ALICE, launch).state()).isEqualTo(InstanceState.RUNNING);
+        Assertions.assertThat(backend.deleted).isNull();
+        Assertions.assertThat(backend.allocations.get()).isOne();
+        Assertions.assertThat(backend.creates.get()).isOne();
     }
 
     @Test

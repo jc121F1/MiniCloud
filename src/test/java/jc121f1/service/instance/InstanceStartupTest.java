@@ -6,6 +6,7 @@ import jc121f1.model.instance.InstanceState;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.EventAction;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
@@ -112,6 +113,23 @@ class InstanceStartupTest {
             Mockito.verify(store).list();
             Mockito.verify(backend).describeStatuses(List.of(starting));
             Mockito.verifyNoMoreInteractions(store, backend);
+        }
+    }
+
+    @Test
+    void recoveryOfConfirmedBindFailureRestoresStoppedAndPreservesAllocation() {
+        Instance starting = Instance.builder().id("i-1").name("example").accountId("a-1")
+                .containerPort(80).assignedHostPort(51234).state(InstanceState.STARTING).revision(3L).build();
+        Instance stopped = starting.toBuilder().state(InstanceState.STOPPED).build();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(starting)));
+        Mockito.when(backend.describeStatuses(List.of(starting))).thenReturn(Map.of("i-1", ComputeStatus.STOPPED));
+        Mockito.when(backend.start(starting)).thenReturn(CompletableFuture.failedFuture(new PortAllocator.BindConflict()));
+        Mockito.when(store.update(starting, stopped)).thenReturn(CompletableFuture.completedFuture(stopped));
+        try (service) {
+            service.initialize();
+            Mockito.verify(store).update(starting, stopped);
+            Mockito.verify(backend, Mockito.never()).delete(Mockito.any());
+            Mockito.verify(backend, Mockito.never()).create(Mockito.any());
         }
     }
 

@@ -2,6 +2,9 @@ package jc121f1.service.instance.compute.docker;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.CreateContainerCmd;
+import com.github.dockerjava.api.command.InfoCmd;
+import com.github.dockerjava.api.exception.InternalServerErrorException;
+import com.github.dockerjava.api.model.Info;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.InspectImageCmd;
 import com.github.dockerjava.api.command.InspectImageResponse;
@@ -19,6 +22,14 @@ import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Event;
 import com.github.dockerjava.api.model.HostConfig;
 import jc121f1.annotations.MiniCloudTest;
+import jc121f1.model.auth.dao.AuthenticatedSession;
+import jc121f1.model.auth.dao.Session;
+import jc121f1.model.instance.api.request.CreateInstanceRequest;
+import jc121f1.services.authz.AuthorizationService;
+import jc121f1.services.instance.InstanceServiceImpl;
+import jc121f1.services.instance.compute.PortAllocator;
+import jc121f1.services.instance.exceptions.ValidationException;
+import jc121f1.services.instance.store.InstanceStore;
 import jc121f1.model.instance.ComputeStatus;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
@@ -134,6 +145,27 @@ public class DockerComputeBackendTest {
         Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
         Mockito.verify(dockerClient, Mockito.never()).stopContainerCmd(Mockito.anyString());
         Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
+    }
+
+    @Test
+    void oversizedCpuFailsBeforePullOrReservation() throws Exception {
+        InstanceStore store = Mockito.mock(InstanceStore.class);
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of()));
+        var info = Mockito.mock(InfoCmd.class);
+        Mockito.when(dockerClient.infoCmd()).thenReturn(info);
+        Mockito.when(info.exec()).thenReturn(new Info().withNCPU(2));
+        try (var backend = newBackend();
+                var service = new InstanceServiceImpl(java.time.Clock.systemUTC(), backend, eventBus,
+                        store, Mockito.mock(AuthorizationService.class))) {
+            service.initialize();
+            var caller = new AuthenticatedSession("a-test", "u-test", Session.SubjectType.USER);
+            var launch = CreateInstanceRequest.builder().name("too-large").cpu(3).memory(64).containerPort(80).build();
+            Assertions.assertThatThrownBy(() -> service.create(caller, launch))
+                    .isInstanceOf(ValidationException.class).hasMessage("CPU limit exceeds host capacity");
+            Mockito.verify(dockerClient, Mockito.never()).inspectImageCmd(Mockito.anyString());
+            Mockito.verify(dockerClient, Mockito.never()).createContainerCmd(Mockito.anyString());
+            Mockito.verify(store, Mockito.never()).create(Mockito.any());
+        }
     }
 
     @Test
@@ -326,6 +358,19 @@ public class DockerComputeBackendTest {
             Assertions.assertThatThrownBy(() -> computeBackend.start(instance).join())
                     .isInstanceOf(RuntimeException.class);
             Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
+        }
+
+        @Test
+        void lateDockerBindRejectionWinsOverAnEarlierEventTimeout() {
+            CompletableFuture<Event> pending = new CompletableFuture<>();
+            Mockito.when(eventListener.waitFor(CONTAINER_ID, EventAction.START)).thenReturn(pending);
+            Mockito.doReturn(false).when(inspectContainerState).getRunning();
+            Mockito.doAnswer(call -> {
+                pending.completeExceptionally(new java.util.concurrent.TimeoutException());
+                throw new InternalServerErrorException("bind: address already in use");
+            }).when(startContainerCmd).exec();
+            Assertions.assertThatThrownBy(() -> computeBackend.start(instance).join())
+                    .hasRootCauseInstanceOf(PortAllocator.BindConflict.class);
         }
 
         @Test
