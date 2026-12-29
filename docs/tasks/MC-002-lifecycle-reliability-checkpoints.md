@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-002
-status: review
+status: done
 priority: P0
 owner: coordinator
 assigned_to: recovery
@@ -14,13 +14,13 @@ base_commit: 6b95837216640d1de04537c135e7d5d4d69a17dc
 worktree: /tmp/mc002
 handoff_commit: 67035a39b4d4808834cc7771522f91cdd708cfee
 handoff_record: "2026-12-29 Worker returned exclusive source and tests. Scoped diff check passed. Coordinator verified the integrated revision."
-integration_commit: 1a958faa28011d0810934aadedf0a3f69bd77563
+integration_commit: fddc29a64a5a6bbfe16ea14a34f18e4ec7cd390b
 verification_record: "2026-12-29 194 focused tests and 569 full build tests passed. Packaged Main recovered the original Docker container after an offline stop and preserved STOPPED across restart."
-acceptance_record: ""
-worktree_cleanup_record: ""
+acceptance_record: "2026-12-29 Jack explicitly accepted MC-002 in chat and approved continuing MC-003."
+worktree_cleanup_record: "2026-12-29 Clean /tmp/mc002 removed after ancestry verification. Local branch, bundle and test evidence retained."
 blocker: ""
 blocker_owner: ""
-next_action: "Await human acceptance and worktree closeout before MC-003."
+next_action: "Closed. MC-003 can proceed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -73,4 +73,4 @@ Existing foundations include stream reconnection (bc6df47), uncertain command in
 No public API, schema or Dagger changes. The single-controller assumption remains. Already issued Docker requests and store writes can finish after shutdown. Stream failure and ordering tests use controlled callbacks. The packaged application checks real disposable Docker workloads. Periodic reconciliation stays on MC-003.
 
 ## Integration and acceptance
-2026-12-29 194 focused tests and 569 full build tests passed. Packaged Main recovered the original Docker container after an offline stop and preserved STOPPED across restart. Verification used Corretto 25 and the repository wrapper with Docker and in-memory DynamoDB Local enabled for the full build. The board checker still reports the pre-existing MC-001 branch and Windows path on Linux. Human acceptance and worktree closeout remain pending.
+2026-12-29 194 focused tests and 569 full build tests passed. Packaged Main recovered the original Docker container after an offline stop and preserved STOPPED across restart. Verification used Corretto 25 and the repository wrapper with Docker and in-memory DynamoDB Local enabled for the full build. The board checker still reports the pre-existing MC-001 branch and Windows path on Linux. Jack accepted MC-002 on 2026-12-29. PR #70 merged as fddc29a. Verified all commits through 1231aad are ancestors of main and removed the clean worker checkout on 2026-12-29. Retained codex/mc002-recovery, the verified bundle and test evidence.

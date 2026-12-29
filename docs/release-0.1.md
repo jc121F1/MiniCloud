@@ -13,6 +13,8 @@ Ship one repeatable journey on a clean Docker host. Install MiniCloud, create th
 
 ## Requirement coverage
 
+The C01 identifiers below are engineering references for the [0.1 customer requirements](MiniCloud-customer-requirements-0.1-0.3.md). “Install and sign in” covers C01-01 and C01-02. “Choose what runs” covers C01-03, C01-04 and C01-06. “Operate safely” covers C01-06 through C01-09. “Delegate and automate” covers C01-05, C01-10 and C01-11. MC-035 checks the release gate across these groups.
+
 | Requirement | Engineering cards | Evidence |
 |---|---|---|
 | C01-01 · Install | [MC-027](tasks/MC-027-single-host-install.md) | Cold install, preflight failure and safe retry |

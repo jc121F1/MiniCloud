@@ -16,6 +16,7 @@ import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
 import jc121f1.services.instance.events.EventBus;
@@ -61,6 +62,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private final AuthorizationService authorizationService;
     private final Consumer<InstanceHealthEvent> healthConsumer = this::handleHealthEvent;
     private CompletableFuture<Void> initialization;
+    private final LifecycleActivity activity = new LifecycleActivity();
+    private InstanceReconciler reconciler;
     private boolean initialized;
     private boolean subscribed;
     private volatile boolean closed;
@@ -144,6 +147,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 if (closed) {
                     throw new IllegalStateException("Instance service is closed");
                 }
+                if (computeBackend instanceof DockerComputeBackend docker) {
+                    reconciler = new InstanceReconciler(instanceStore, docker, eventBus, activity);
+                    reconciler.start(Long.parseLong(System.getProperty(
+                            "minicloud.instance.reconcile-interval-seconds", "60")));
+                }
                 initialized = true;
             }
             initializationAttempt.complete(null);
@@ -174,6 +182,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         synchronized (this) {
             if (closed) {
                 return;
+            }
+            if (reconciler != null) {
+                reconciler.close();
             }
             closed = true;
             unsubscribe = subscribed;
@@ -285,25 +296,30 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
         Instance created = buildInstance(caller, request, clientToken);
         Instance returned = created.toBuilder().build();
+        activity.enter(created.id());
         try {
-            instanceStore.create(created).join();
-        } catch (RuntimeException error) {
-            // A concurrent create may have won the token (or the name) race.
-            Instance concurrentHolder = instanceStore.getByClientToken(caller.accountId(), clientToken)
-                    .join().orElse(null);
-            if (concurrentHolder == null) {
-                RuntimeException cause = operationFailure(error);
-                if (cause instanceof ConflictException) {
-                    throw new ConflictException("An instance with name '" + request.name() + "' already exists");
+            try {
+                instanceStore.create(created).join();
+            } catch (RuntimeException error) {
+                // A concurrent create may have won the token (or the name) race.
+                Instance concurrentHolder = instanceStore.getByClientToken(caller.accountId(), clientToken)
+                        .join().orElse(null);
+                if (concurrentHolder == null) {
+                    RuntimeException cause = operationFailure(error);
+                    if (cause instanceof ConflictException) {
+                        throw new ConflictException("An instance with name '" + request.name() + "' already exists");
+                    }
+                    throw cause;
                 }
-                throw cause;
+                if (!concurrentHolder.id().equals(created.id())) {
+                    return matchClientTokenHolder(concurrentHolder, request);
+                }
+                // This create was stored although its response was lost, so it still has to start.
             }
-            if (!concurrentHolder.id().equals(created.id())) {
-                return matchClientTokenHolder(concurrentHolder, request);
-            }
-            // This create was stored although its response was lost, so it still has to start.
+            start(created);
+        } finally {
+            activity.leave(created.id());
         }
-        start(created);
         return returned;
     }
 
@@ -345,8 +361,13 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void persistAndStart(Instance createdInstance) {
-        instanceStore.create(createdInstance).join();
-        start(createdInstance);
+        activity.enter(createdInstance.id());
+        try {
+            instanceStore.create(createdInstance).join();
+            start(createdInstance);
+        } finally {
+            activity.leave(createdInstance.id());
+        }
     }
 
     private void start(Instance createdInstance) {
@@ -393,13 +414,18 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             throw new ConflictException("Instance {" + identifier + "} has an operation in progress. "
                     + "Current state is {" + remove.state() + "}");
         }
-        Instance reserved = remove.state() == InstanceState.DELETING
-                ? remove : setInstanceState(remove, InstanceState.DELETING);
-
+        activity.enter(remove.id());
         try {
-            trackOperation(() -> deleteReservedInstance(reserved, false)).join();
-        } catch (CompletionException error) {
-            throw operationFailure(error);
+            Instance reserved = remove.state() == InstanceState.DELETING
+                    ? remove : setInstanceState(remove, InstanceState.DELETING);
+
+            try {
+                trackOperation(reserved, () -> deleteReservedInstance(reserved, false)).join();
+            } catch (CompletionException error) {
+                throw operationFailure(error);
+            }
+        } finally {
+            activity.leave(remove.id());
         }
 
 
@@ -435,14 +461,19 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         stop = get(identifier);
         authorize(caller, InstanceAction.STOP, stop);
 
-        if (stop.state().isStoppable()) {
-            stop = setInstanceState(stop, InstanceState.STOPPING);
-        } else {
-            throw new ConflictException(
-                    "Instance {" + identifier + "} is not in a stoppable state. " +
-                            "Current state is {" + stop.state() + "}");
+        activity.enter(stop.id());
+        try {
+            if (stop.state().isStoppable()) {
+                stop = setInstanceState(stop, InstanceState.STOPPING);
+            } else {
+                throw new ConflictException(
+                        "Instance {" + identifier + "} is not in a stoppable state. " +
+                                "Current state is {" + stop.state() + "}");
+            }
+            stopInstance(stop);
+        } finally {
+            activity.leave(stop.id());
         }
-        stopInstance(stop);
 
         return stop.copyOf();
     }
@@ -462,14 +493,19 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         }
         start = get(identifier);
         authorize(caller, InstanceAction.START, start);
-        if (start.state().isStartable()) {
-            start = setInstanceState(start, InstanceState.STARTING);
-        } else {
-            throw new ConflictException(
-                    "Instance {" + identifier + "} is not in a startable state. " +
-                            "Current state is {" + start.state() + "}");
+        activity.enter(start.id());
+        try {
+            if (start.state().isStartable()) {
+                start = setInstanceState(start, InstanceState.STARTING);
+            } else {
+                throw new ConflictException(
+                        "Instance {" + identifier + "} is not in a startable state. " +
+                                "Current state is {" + start.state() + "}");
+            }
+            startInstance(start);
+        } finally {
+            activity.leave(start.id());
         }
-        startInstance(start);
         return start.copyOf();
     }
 
@@ -507,12 +543,14 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         }
     }
 
-    private CompletableFuture<Void> trackOperation(Supplier<CompletableFuture<Void>> operation) {
+    private CompletableFuture<Void> trackOperation(Instance instance, Supplier<CompletableFuture<Void>> operation) {
         CompletableFuture<Void> marker = new CompletableFuture<>();
         synchronized (this) {
             requireOpen();
+            activity.enter(instance.id());
             inFlightOperations.add(marker);
         }
+        marker.whenComplete((ignored, error) -> activity.leave(instance.id()));
         // Register before dispatch, without holding the shutdown lock during backend or store calls.
         try {
             return operation.get().whenComplete((ignored, error) -> {
@@ -528,7 +566,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     private void observeOperation(
             Instance instance, Supplier<CompletableFuture<Void>> operation, InstanceState success) {
-        trackOperation(() -> observeOperation(instance, invokeBackend(operation), success, false));
+        trackOperation(instance, () -> observeOperation(instance, invokeBackend(operation), success, false));
     }
 
     private CompletableFuture<Void> observeOperation(

@@ -5,8 +5,8 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | Card | Status | Priority | Assignment | Outcome |
 | --- | --- | --- | --- | --- |
 | [MC-001](tasks/MC-001-agent-workflow.md) | review | P2 | coordinator / Codex | Adapt Pocket Kaiju's agent workflow to MiniCloud |
-| [MC-002](tasks/MC-002-lifecycle-reliability-checkpoints.md) | review | P0 | recovery / Codex | Implement lifecycle reliability checkpoints |
-| [MC-003](tasks/MC-003-state-reconciliation.md) | approved | P0 | unassigned | Add instance state reconciliation loop |
+| [MC-002](tasks/MC-002-lifecycle-reliability-checkpoints.md) | done | P0 | recovery / Codex | Implement lifecycle reliability checkpoints |
+| [MC-003](tasks/MC-003-state-reconciliation.md) | done | P0 | coordinator / Codex | Add instance state reconciliation loop |
 | [MC-004](tasks/MC-004-instance-authz-ownership-tenancy.md) | approved | P0 | unassigned | Enforce per-instance authorization, ownership and tenancy |
 | [MC-005](tasks/MC-005-api-v1-consistency.md) | review | P0 | api / Codex | Introduce API v1 consistency pass |
 | [MC-006](tasks/MC-006-repo-hygiene-and-license.md) | approved | P0 | unassigned | Commit the workflow files and add a licence |
@@ -40,6 +40,6 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-034](tasks/MC-034-scriptable-deployment.md) | backlog | P1 | unassigned | Deploy and clean up through a resumable client |
 | [MC-035](tasks/MC-035-release-trial.md) | backlog | P1 | unassigned | Run the cold-host Atlas release trial |
 
-MC-002 to MC-006 (P0) were approved by the human on 2026-12-11 and await assignment. On 2026-12-19 the human assigned MC-005's idempotent instance create slice to Automation Lab; it moves to `in_progress` when the lab objective branch is created from the lab setup merge (see the card). MC-007 to MC-026 are proposals from the prioritised feature list (2026-12-11). They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
+MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. MC-005 remains in review with the historical Lab receipt tracked separately on its card. MC-007 through MC-035 are proposals. They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
 
 See the [0.1 engineering plan](release-0.1.md) for the proposed split of existing backlog cards and MC-027 through MC-035.
