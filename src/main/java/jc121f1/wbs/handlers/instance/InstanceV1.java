@@ -20,6 +20,8 @@ public record InstanceV1(@OpenApiRequired String name,
                          Integer hostPort,
                          Integer assignedHostPort,
                          String hostAddress,
+                         String readiness,
+                         String readinessReason,
                          @OpenApiRequired String id,
                          @OpenApiRequired InstanceState state) {
     public InstanceV1 {
@@ -31,6 +33,6 @@ public record InstanceV1(@OpenApiRequired String name,
         return new InstanceV1(instance.name(), instance.cpu(), instance.memory(),
                 instance.image(), instance.imageDigest(), instance.command(), instance.args(), instance.env(),
                 instance.containerPort(), instance.hostPort(), instance.assignedHostPort(), instance.hostAddress(),
-                instance.id(), instance.state());
+                instance.readiness(), instance.readinessReason(), instance.id(), instance.state());
     }
 }

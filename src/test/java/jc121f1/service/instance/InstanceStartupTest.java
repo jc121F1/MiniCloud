@@ -145,7 +145,7 @@ class InstanceStartupTest {
             ArgumentCaptor<Consumer<InstanceHealthEvent>> handler = ArgumentCaptor.forClass(Consumer.class);
             Mockito.verify(events).subscribe(Mockito.eq(InstanceHealthEvent.class), handler.capture());
             handler.getValue().accept(new InstanceHealthEvent(running.id(), EventAction.HEALTHY));
-            Mockito.verify(docker).verifyPublication(missing);
+            Mockito.verify(docker, Mockito.never()).verifyPublication(missing);
             Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
             Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
             Mockito.verify(docker, Mockito.never()).delete(Mockito.any());

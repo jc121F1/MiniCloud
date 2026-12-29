@@ -172,9 +172,18 @@ final class InstanceReconciler implements AutoCloseable {
                 report(new InstanceRepairEvent(id, intent, status, null, Action.DELETE));
                 return;
             }
+            case MISSING -> {
+                // Older controllers also wrote MISSING on failed health checks. A recovered process
+                // needs no Docker command. Only update the same strongly read revision.
+                if (status != ComputeStatus.RUNNING || !docker.canRecoverMissing(row)) {
+                    return;
+                }
+                reserved = row;
+                result = RUNNING;
+            }
             default -> {
                 return;
-            } // MISSING may reflect health, not a request to restart.
+            }
         }
         transition(reserved, result);
         report(new InstanceRepairEvent(id, intent, status, result, action));

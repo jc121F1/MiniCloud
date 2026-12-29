@@ -5,6 +5,8 @@ import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.InfoCmd;
 import com.github.dockerjava.api.exception.InternalServerErrorException;
 import com.github.dockerjava.api.model.Info;
+import com.github.dockerjava.api.model.ContainerConfig;
+import jc121f1.model.instance.api.request.GetInstanceRequest;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.NetworkSettings;
 import com.github.dockerjava.api.model.Ports;
@@ -34,6 +36,8 @@ import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.store.InstanceStore;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.ReadinessReason;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.DockerContainerEvent;
@@ -246,6 +250,94 @@ public class DockerComputeBackendTest {
             backend.start(row).join();
             Assertions.assertThat(running.get()).isTrue();
             Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
+        }
+    }
+
+    @Test
+    void readinessRequiresHealthyInspectionAndMatchingPublication() throws Exception {
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "running");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(true).when(inspectContainerState).getRunning();
+        Instance row = Instance.builder().id(INSTANCE_ID).state(InstanceState.RUNNING).build();
+        try (var backend = newBackend()) {
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.NO_HEALTH_CHECK);
+            HealthState health = Mockito.mock(HealthState.class);
+            Mockito.when(inspectContainerState.getHealth()).thenReturn(health);
+            Mockito.when(health.getStatus()).thenReturn("starting", "unhealthy", "healthy", "sensitive output");
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.STARTING);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.UNHEALTHY);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.HEALTHY);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.OBSERVATION_UNAVAILABLE);
+            var published = row.toBuilder().containerPort(80).assignedHostPort(51234).build();
+            network(new Ports());
+            Assertions.assertThat(backend.inspectReadiness(published)).isEqualTo(ReadinessReason.PORT_MISMATCH);
+            Mockito.doReturn(false).when(inspectContainerState).getRunning();
+            Mockito.when(inspectContainerState.getExitCodeLong()).thenReturn(17L);
+            Assertions.assertThat(backend.inspectReadiness(row.toBuilder().state(InstanceState.STOPPED).build()))
+                    .isEqualTo(ReadinessReason.FAILED);
+        }
+    }
+
+    @Test
+    void legacyRecoveryRequiresMatchingIdentityImageBindingAndSuccessfulLatestCheck() throws Exception {
+        String digest = "sha256:" + "a".repeat(64);
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "running");
+        Mockito.when(container.getImageId()).thenReturn(digest);
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(true).when(inspectContainerState).getRunning();
+        var health = Mockito.mock(HealthState.class);
+        Mockito.when(inspectContainerState.getHealth()).thenReturn(health);
+        Mockito.when(health.getStatus()).thenReturn("healthy");
+        Mockito.when(health.getFailingStreak()).thenReturn(1, 0);
+        var config = Mockito.mock(ContainerConfig.class);
+        Mockito.when(inspectContainerResponse.getImageId()).thenReturn(digest);
+        Mockito.when(inspectContainerResponse.getConfig()).thenReturn(config);
+        Mockito.when(inspectContainerResponse.getId()).thenReturn(CONTAINER_ID);
+        Mockito.when(inspectContainerResponse.getName()).thenReturn("/MiniCloud-" + INSTANCE_ID);
+        Mockito.when(config.getLabels()).thenReturn(Map.of(INSTANCE_LABEL_KEY, INSTANCE_ID));
+        var row = Instance.builder().id(INSTANCE_ID).accountId("a-1").imageDigest(digest)
+                .state(InstanceState.MISSING).containerPort(80).assignedHostPort(51234).build();
+        network(new Ports(ExposedPort.tcp(80), Ports.Binding.bindIpAndPort("127.0.0.1", 51234)));
+        try (var backend = newBackend()) {
+            Assertions.assertThat(backend.inspectReadiness(row.toBuilder().state(InstanceState.RUNNING).build()))
+                    .isEqualTo(ReadinessReason.UNHEALTHY);
+            Assertions.assertThat(backend.canRecoverMissing(row)).isTrue();
+            Assertions.assertThat(backend.canRecoverMissing(row.toBuilder().stopRequested(true).build())).isFalse();
+            Assertions.assertThat(backend.canRecoverMissing(row.toBuilder().imageDigest("wrong").build())).isFalse();
+            Assertions.assertThat(backend.canRecoverMissing(row.toBuilder().assignedHostPort(51235).build())).isFalse();
+            Mockito.when(config.getLabels()).thenReturn(Map.of(INSTANCE_LABEL_KEY, "i-other"));
+            Assertions.assertThat(backend.canRecoverMissing(row)).isFalse();
+        }
+    }
+
+    @Test
+    void dieWhileConfirmingMetadataInvalidatesAlreadyHealthyInspection() throws Exception {
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "running");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(true, false).when(inspectContainerState).getRunning();
+        var health = Mockito.mock(HealthState.class);
+        Mockito.when(inspectContainerState.getHealth()).thenReturn(health);
+        Mockito.when(health.getStatus()).thenReturn("healthy");
+        var row = Instance.builder().id(INSTANCE_ID).accountId("a-test").revision(1L).state(InstanceState.RUNNING).build();
+        var store = Mockito.mock(InstanceStore.class);
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of()));
+        Mockito.when(store.get(INSTANCE_ID)).thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(row)));
+        var pending = new CompletableFuture<java.util.Optional<Instance>>();
+        Mockito.when(store.get(INSTANCE_ID, true)).thenReturn(pending);
+        try (var backend = newBackend();
+                var service = new InstanceServiceImpl(java.time.Clock.systemUTC(), backend, eventBus,
+                        store, Mockito.mock(AuthorizationService.class))) {
+            service.initialize();
+            var caller = new AuthenticatedSession("a-test", "u-test", Session.SubjectType.USER);
+            var result = CompletableFuture.supplyAsync(() -> service.get(caller, new GetInstanceRequest(INSTANCE_ID, null)));
+            Mockito.verify(store, Mockito.timeout(2000)).get(INSTANCE_ID, true);
+            dockerEventConsumer().accept(new DockerContainerEvent(CONTAINER_ID, EventAction.DIE));
+            Awaitility.await().untilAsserted(() -> Assertions.assertThat(backend.describeStatuses(List.of(row)))
+                    .containsEntry(INSTANCE_ID, ComputeStatus.STOPPED));
+            pending.complete(java.util.Optional.of(row));
+            Assertions.assertThat(result.join().readiness()).isEqualTo("UNKNOWN");
+        } finally {
+            pending.complete(java.util.Optional.empty());
         }
     }
 

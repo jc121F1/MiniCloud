@@ -143,7 +143,8 @@ class InstanceAuthzIntegrationTest {
         Assertions.assertThat(response.path("id").asText()).isEqualTo(FIRST.id());
         Assertions.assertThat(response.propertyStream().map(java.util.Map.Entry::getKey).toList())
                 .containsExactlyInAnyOrder("id", "name", "cpu", "memory", "state", "image", "imageDigest",
-                        "command", "args", "env", "containerPort", "hostPort", "assignedHostPort", "hostAddress");
+                        "command", "args", "env", "containerPort", "hostPort", "assignedHostPort", "hostAddress",
+                        "readiness", "readinessReason");
         Assertions.assertThat(response.path("image").asText()).isEqualTo(Instance.LEGACY_IMAGE);
         Assertions.assertThat(response.path("imageDigest").isNull()).isTrue();
 

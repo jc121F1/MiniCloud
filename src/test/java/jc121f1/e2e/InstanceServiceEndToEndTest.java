@@ -279,6 +279,9 @@ class InstanceServiceEndToEndTest {
         @SneakyThrows
         @Test void Instance_should_become_stopped() {
             assertInstanceStateEventually(InstanceState.STOPPED);
+            Instance stopped = instanceApi.describeInstance(new GetInstanceRequest().instanceId(instanceId));
+            Assertions.assertThat(stopped.getReadiness()).isEqualTo("NOT_READY");
+            Assertions.assertThat(stopped.getReadinessReason()).isEqualTo("STOPPED");
         }
     }
 
@@ -496,6 +499,27 @@ class InstanceServiceEndToEndTest {
                     return true;
                 }
             });
+        }
+    }
+
+    @Order(100)
+    @Nested class ReadinessBlock {
+        @Test
+        void anExitedProcessCannotReportReadyOrExposeItsOutput() throws Exception {
+            var request = new CreateInstanceRequest().cpu(1).memory(32).name("failed-" + UUID.randomUUID())
+                    .command("/bin/sh").args(List.of("-c", "echo synthetic-detail >&2; sleep 1; exit 17"));
+            String id = instanceApi.createInstance(request).getId();
+            try {
+                Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+                    var response = instanceApi.describeInstance(new GetInstanceRequest().instanceId(id));
+                    Assertions.assertThat(response.getReadiness()).isEqualTo("NOT_READY");
+                    Assertions.assertThat(response.getReadinessReason()).isEqualTo("FAILED");
+                    Assertions.assertThat(dockerClient.inspectContainerCmd("MiniCloud-" + id).exec()
+                            .getState().getExitCodeLong()).isEqualTo(17L);
+                });
+            } finally {
+                instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(id));
+            }
         }
     }
 

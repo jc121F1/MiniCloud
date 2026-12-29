@@ -68,7 +68,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private final LifecycleActivity activity = new LifecycleActivity();
     private InstanceReconciler reconciler;
     private boolean initialized;
-    private volatile boolean startupInventoryChecked;
+    private final ReadinessReader readiness;
     private boolean subscribed;
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
@@ -106,6 +106,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         this.computeBackend = computeBackend;
         this.eventBus = eventBus;
         this.instanceStore = instanceStore;
+        this.readiness = new ReadinessReader(computeBackend, instanceStore);
         this.authorizationService = authorizationService;
         this.startupDeadline = startupDeadline;
         this.shutdownDrainDeadline = shutdownDrainDeadline;
@@ -191,6 +192,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 reconciler.close();
             }
             closed = true;
+            readiness.close();
             unsubscribe = subscribed;
             subscribed = false;
         }
@@ -228,12 +230,12 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             Instance instance = instanceStore.get(request.instanceId()).join()
                     .orElseThrow(() -> new ResourceNotFoundException("Instance not found " + request.instanceId()));
             authorize(caller, InstanceAction.DESCRIBE, instance);
-            return instance;
+            return readiness.read(List.of(instance)).getFirst();
         } else {
             Instance instance = instanceStore.getByName(request.name()).join()
                     .orElseThrow(() -> new ResourceNotFoundException("Instance not found " + request.name()));
             authorize(caller, InstanceAction.DESCRIBE, instance);
-            return instance;
+            return readiness.read(List.of(instance)).getFirst();
         }
     }
 
@@ -470,11 +472,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireOpen();
         authorizationService.authorize(caller, InstanceAction.LIST, accountResource(caller.accountId()));
         validateRequest(request);
-        return instanceStore.list().join().stream()
+        List<Instance> visible = instanceStore.list().join().stream()
                 .filter(instance -> caller.accountId().equals(instance.accountId()))
                 .filter(instance -> authorizationService.evaluate(caller, InstanceAction.DESCRIBE,
                         instanceResource(instance)).outcome() == AuthorizationDecision.Outcome.ALLOW)
                 .toList();
+        // Apply pagination after authorization and before any Docker observations.
+        if (request.limit() != null) {
+            visible = visible.stream().filter(row -> request.after() == null || row.id().compareTo(request.after()) > 0)
+                    .sorted(java.util.Comparator.comparing(Instance::id)).limit(request.limit()).toList();
+        }
+        return readiness.read(visible);
     }
 
     private List<Instance> list() {
@@ -769,37 +777,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void handleHealthEvent(InstanceHealthEvent event) {
-        // Startup discovery knows labels before it can check the durable image pins.
-        if (closed || !startupInventoryChecked) {
-            return;
-        }
-        switch (event.action()) {
-            case UNHEALTHY:
-                instanceStore.get(event.instanceId())
-                        .thenAccept(optional -> optional.ifPresent(instance -> {
-                            if (!closed && instance.state() == InstanceState.RUNNING) {
-                                setInstanceState(instance, InstanceState.MISSING);
-                            }
-                        })).exceptionally(error -> {
-                            log.warn("Unable to apply health event for instance {}", event.instanceId(), error);
-                            return null;
-                        });
-                break;
-            case HEALTHY:
-                instanceStore.get(event.instanceId())
-                        .thenCompose(optional -> optional.filter(row -> !closed && row.state() == InstanceState.MISSING)
-                                .map(row -> verifyRunningPublication(row).thenRun(() -> {
-                                    if (!closed) {
-                                        setInstanceState(row, InstanceState.RUNNING);
-                                    }
-                                })).orElseGet(() -> CompletableFuture.completedFuture(null)))
-                        .exceptionally(error -> {
-                            log.warn("Unable to apply health event for instance {}", event.instanceId(), error);
-                            return null;
-                        });
-                break;
-            default:
-        }
+        // Health events may arrive late. Invalidate an overlapping read, never change lifecycle intent.
+        readiness.invalidate(event.instanceId());
     }
 
     private Instance replaceInstance(Instance previous, Instance newInstance) {
@@ -818,11 +797,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             Instance instance,
             InstanceState state
     ) {
-        return replaceInstance(instance,
-                instance.toBuilder()
-                        .state(state)
-                        .build()
-        );
+        var updated = instance.toBuilder().state(state);
+        if (computeBackend instanceof DockerComputeBackend) {
+            if (state == InstanceState.STOPPING) {
+                updated.stopRequested(true);
+            } else if (state == InstanceState.STARTING) {
+                updated.stopRequested(null);
+            }
+        }
+        Instance result = replaceInstance(instance, updated.build());
+        readiness.invalidate(instance.id());
+        return result;
     }
 
     private void requireRecoveryActive() {
@@ -838,7 +823,6 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             requireRecoveryActive();
             Map<String, ComputeStatus> statuses = instances.isEmpty()
                     ? Map.of() : computeBackend.describeStatuses(instances);
-            startupInventoryChecked = true;
             CompletableFuture<Void> recovery = CompletableFuture.completedFuture(null);
             for (Instance instance : instances) {
                 recovery = recovery.thenCompose(ignored -> {
