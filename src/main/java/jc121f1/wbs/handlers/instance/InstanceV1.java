@@ -4,16 +4,33 @@ import io.javalin.openapi.OpenApiRequired;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.dao.Instance;
 
+import java.util.List;
+import java.util.Map;
+
 /** Public instance fields shared by all v1 responses. */
 public record InstanceV1(@OpenApiRequired String name,
                          @OpenApiRequired int cpu,
                          @OpenApiRequired int memory,
                          @OpenApiRequired String image,
                          String imageDigest,
+                         String command,
+                         List<String> args,
+                         Map<String, String> env,
+                         Integer containerPort,
+                         Integer hostPort,
+                         Integer assignedHostPort,
+                         String hostAddress,
                          @OpenApiRequired String id,
                          @OpenApiRequired InstanceState state) {
+    public InstanceV1 {
+        args = List.copyOf(args);
+        env = Map.copyOf(env);
+    }
+
     static InstanceV1 from(Instance instance) {
         return new InstanceV1(instance.name(), instance.cpu(), instance.memory(),
-                instance.image(), instance.imageDigest(), instance.id(), instance.state());
+                instance.image(), instance.imageDigest(), instance.command(), instance.args(), instance.env(),
+                instance.containerPort(), instance.hostPort(), instance.assignedHostPort(), instance.hostAddress(),
+                instance.id(), instance.state());
     }
 }

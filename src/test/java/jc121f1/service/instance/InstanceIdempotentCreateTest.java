@@ -10,11 +10,14 @@ import jc121f1.model.instance.ComputeStatus;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
+import jc121f1.model.instance.api.request.StartInstanceRequest;
+import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
 import jc121f1.services.instance.compute.ImageResolver;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.events.SimpleEventBus;
 import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.exceptions.ValidationException;
@@ -89,6 +92,125 @@ class InstanceIdempotentCreateTest {
         Assertions.assertThat(store.list().join()).containsExactly(repeated);
         Assertions.assertThat(backend.creates.get()).isEqualTo(1);
         Assertions.assertThat(backend.starts.get()).isEqualTo(1);
+    }
+
+    @Test
+    void automaticPortReplaysAllocationAndConflictsWithAnExplicitPort() throws Exception {
+        var launch = new ObjectMapper().readValue("""
+                {"name":"app","cpu":1,"memory":64,"clientToken":"web","containerPort":8080}
+                """, CreateInstanceRequest.class);
+        Instance first = service.create(ALICE, launch);
+        Assertions.assertThat(first.hostPort()).isNull();
+        Assertions.assertThat(first.hostAddress()).isEqualTo("127.0.0.1");
+        Assertions.assertThat(first.assignedHostPort()).isEqualTo(50123);
+        Assertions.assertThat(service.create(ALICE, launch).assignedHostPort()).isEqualTo(50123);
+        for (var changed : List.of(launch.toBuilder().hostPort(50123).build(),
+                launch.toBuilder().containerPort(8081).build())) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, changed)).isInstanceOf(ConflictException.class);
+        }
+        Assertions.assertThat(backend.allocations.get()).isOne();
+        Assertions.assertThat(backend.creates.get()).isOne();
+    }
+
+    @Test
+    void bindRaceReleasesOnlyNewReservationAndContainer() {
+        var original = service.create(ALICE, request("other", 1, 64, "other"));
+        var launch = request("app", 1, 64, "retry").toBuilder().containerPort(80).hostPort(5050).build();
+        backend.bindConflict = true;
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, launch))
+                .isInstanceOf(ConflictException.class).hasMessage("Host port is already in use");
+        Assertions.assertThat(backend.deleted.name()).isEqualTo("app");
+        Assertions.assertThat(backend.deleted.state()).isEqualTo(InstanceState.DELETING);
+        Assertions.assertThat(store.list().join()).extracting(Instance::id).containsExactly(original.id());
+        backend.bindConflict = false;
+        Assertions.assertThat(service.create(ALICE, launch).assignedHostPort()).isEqualTo(5050);
+    }
+
+    @Test
+    void occupiedPortOnRestartKeepsTheStoppedContainerAndCanRetry() {
+        var launch = request("app", 1, 64, "retry").toBuilder().containerPort(80).hostPort(5050).build();
+        Instance created = service.create(ALICE, launch);
+        service.stop(ALICE, StopInstanceRequest.builder().instanceId(created.id()).build());
+        var start = StartInstanceRequest.builder().instanceId(created.id()).build();
+        backend.bindConflict = true;
+        Assertions.assertThatThrownBy(() -> service.start(ALICE, start))
+                .isInstanceOf(ConflictException.class).hasMessage("Host port is already in use");
+        Instance stopped = service.create(ALICE, launch);
+        Assertions.assertThat(stopped.state()).isEqualTo(InstanceState.STOPPED);
+        Assertions.assertThat(stopped.id()).isEqualTo(created.id());
+        Assertions.assertThat(stopped.assignedHostPort()).isEqualTo(5050);
+        backend.bindConflict = false;
+        service.start(ALICE, start);
+        Assertions.assertThat(service.create(ALICE, launch).state()).isEqualTo(InstanceState.RUNNING);
+        Assertions.assertThat(backend.deleted).isNull();
+        Assertions.assertThat(backend.allocations.get()).isOne();
+        Assertions.assertThat(backend.creates.get()).isOne();
+    }
+
+    @Test
+    void uncertainPublicationIsNotAcknowledgedOrDeleted() {
+        var launch = request("app", 1, 64, "retry").toBuilder().containerPort(80).hostPort(5050).build();
+        backend.unverified = true;
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, launch))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Published start was not confirmed");
+        Assertions.assertThat(store.list().join()).extracting(Instance::state).containsExactly(InstanceState.STARTING);
+        Assertions.assertThat(backend.deleted).isNull();
+    }
+
+    @Test
+    void invalidPortsNeverResolveAnImage() {
+        var base = request("app", 1, 64, null);
+        for (var invalid : List.of(base.toBuilder().hostPort(5000).build(),
+                base.toBuilder().containerPort(0).build(), base.toBuilder().containerPort(65536).build(),
+                base.toBuilder().containerPort(80).hostPort(443).build())) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, invalid)).isInstanceOf(ValidationException.class);
+        }
+        Assertions.assertThat(backend.resolutions.get()).isZero();
+    }
+
+    @Test
+    void launchIntentUsesOrderedArgumentsAndUnorderedEnvironment() throws Exception {
+        var mapper = new ObjectMapper();
+        CreateInstanceRequest launch = mapper.readValue("""
+                {"name":"app","cpu":1,"memory":64,"clientToken":"run","command":"/bin/echo",
+                 "args":["two words","$literal"],"env":{"LANG":"C","MODE":"test"}}
+                """, CreateInstanceRequest.class);
+        Instance first = service.create(ALICE, launch);
+        Assertions.assertThat(first.command()).isEqualTo("/bin/echo");
+        Assertions.assertThat(first.args()).containsExactly("two words", "$literal");
+        Assertions.assertThat(first.env()).containsEntry("MODE", "test");
+        var reversed = new java.util.LinkedHashMap<String, String>();
+        reversed.put("MODE", "test");
+        reversed.put("LANG", "C");
+        Assertions.assertThat(service.create(ALICE, launch.toBuilder().env(reversed).build()).id())
+                .isEqualTo(first.id());
+        for (var changed : List.of(launch.toBuilder().command("/bin/date").build(),
+                launch.toBuilder().args(launch.args().reversed()).build(),
+                launch.toBuilder().env(Map.of("LANG", "C", "MODE", "other")).build(),
+                launch.toBuilder().cpu(2).build(), launch.toBuilder().memory(128).build())) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, changed)).isInstanceOf(ConflictException.class);
+        }
+        Assertions.assertThat(backend.resolutions.get()).isOne();
+    }
+
+    @Test
+    void invalidLaunchFailsBeforeResolutionWithoutEchoingValues() throws Exception {
+        var valid = request("app", 1, 64, null);
+        for (var invalid : List.of(valid.toBuilder().name("bad/name").build(),
+                valid.toBuilder().cpu(Integer.MAX_VALUE).build(), valid.toBuilder().memory(Integer.MAX_VALUE).build(),
+                valid.toBuilder().command(" ").build(), valid.toBuilder().args(List.of("x".repeat(4097))).build(),
+                valid.toBuilder().args(java.util.Collections.nCopies(17, "x".repeat(4096))).build(),
+                valid.toBuilder().env(Map.of("BAD=KEY", "private")).build(),
+                valid.toBuilder().env(Map.of("API_TOKEN", "private")).build(),
+                valid.toBuilder().env(Map.of("VALUE", "private\0")).build(),
+                new ObjectMapper().readValue("""
+                        {"name":"app","cpu":1,"memory":64,"args":[123]}
+                        """, CreateInstanceRequest.class))) {
+            Assertions.assertThatThrownBy(() -> service.create(ALICE, invalid))
+                    .isInstanceOf(ValidationException.class).hasMessageNotContaining("private");
+        }
+        Assertions.assertThat(backend.resolutions.get()).isZero();
+        Assertions.assertThat(store.list().join()).isEmpty();
     }
 
     @Test
@@ -346,11 +468,21 @@ class InstanceIdempotentCreateTest {
         }
     }
 
-    private static final class CountingComputeBackend implements ComputeBackend, ImageResolver {
+    private static final class CountingComputeBackend implements ComputeBackend, ImageResolver, PortAllocator {
+        private final AtomicInteger allocations = new AtomicInteger();
+        private boolean bindConflict;
+        private boolean unverified;
+        private Instance deleted;
         private final AtomicInteger creates = new AtomicInteger();
         private final AtomicInteger starts = new AtomicInteger();
         private final AtomicInteger resolutions = new AtomicInteger();
         private String digest = "sha256:" + "a".repeat(64);
+
+        @Override
+        public int selectHostPort(Integer requested) {
+            allocations.incrementAndGet();
+            return requested == null ? 50123 : requested;
+        }
 
         @Override
         public String resolveImage(String reference) {
@@ -374,6 +506,13 @@ class InstanceIdempotentCreateTest {
         @Override
         public CompletableFuture<Void> start(Instance instance) {
             starts.incrementAndGet();
+            if (unverified) {
+                return CompletableFuture.failedFuture(new jc121f1.services.instance.compute.ComputeOutcomeException(
+                        "Cannot verify published port", null, null));
+            }
+            if (bindConflict) {
+                return CompletableFuture.failedFuture(new PortAllocator.BindConflict());
+            }
             return CompletableFuture.completedFuture(null);
         }
 
@@ -384,6 +523,7 @@ class InstanceIdempotentCreateTest {
 
         @Override
         public CompletableFuture<Void> delete(Instance instance) {
+            deleted = instance;
             return CompletableFuture.completedFuture(null);
         }
 
