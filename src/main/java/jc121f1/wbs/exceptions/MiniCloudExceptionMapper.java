@@ -19,10 +19,6 @@ public class MiniCloudExceptionMapper {
 
     private static final String RENDERER = MiniCloudExceptionMapper.class.getName() + ".renderer";
 
-    public static void renderWith(Context ctx, BiConsumer<Context, CustomerFacingError> renderer) {
-        ctx.attribute(RENDERER, renderer);
-    }
-
     private final Map<Class<? extends RuntimeException>,
             Function<String, CustomerFacingError>> exceptionMap = Map.of(
             jc121f1.services.instance.exceptions.UnauthorizedException.class, UnauthorizedError::new,
@@ -37,6 +33,10 @@ public class MiniCloudExceptionMapper {
 
     @Inject
     public MiniCloudExceptionMapper() {
+    }
+
+    public static void renderWith(Context ctx, BiConsumer<Context, CustomerFacingError> renderer) {
+        ctx.attribute(RENDERER, renderer);
     }
 
     public void mapException(Exception e, Context ctx) {

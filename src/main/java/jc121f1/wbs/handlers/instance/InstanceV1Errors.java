@@ -63,7 +63,8 @@ public final class InstanceV1Errors {
     private static void write(Context ctx, int status, String message, List<FieldViolation> fields) {
         boolean mutation = ctx.method() == HandlerType.POST || ctx.method() == HandlerType.DELETE;
         boolean unknown = mutation && status >= 500;
-        boolean create = ctx.method() == HandlerType.POST && COLLECTION.equals(ctx.endpoints().matchedHttpEndpoint().path);
+        var endpoint = ctx.endpoints().matchedHttpEndpoint();
+        boolean create = ctx.method() == HandlerType.POST && endpoint != null && COLLECTION.equals(endpoint.path);
         String recovery = switch (status) {
             case 400 -> "Correct the indicated fields before retrying.";
             case 401 -> "Sign in again.";
