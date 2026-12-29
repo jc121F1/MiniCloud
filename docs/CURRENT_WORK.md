@@ -6,7 +6,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | --- | --- | --- | --- | --- |
 | [MC-001](tasks/MC-001-agent-workflow.md) | review | P2 | coordinator / Codex | Adapt Pocket Kaiju's agent workflow to MiniCloud |
 | [MC-002](tasks/MC-002-lifecycle-reliability-checkpoints.md) | done | P0 | recovery / Codex | Implement lifecycle reliability checkpoints |
-| [MC-003](tasks/MC-003-state-reconciliation.md) | review | P0 | coordinator / Codex | Add instance state reconciliation loop |
+| [MC-003](tasks/MC-003-state-reconciliation.md) | done | P0 | coordinator / Codex | Add instance state reconciliation loop |
 | [MC-004](tasks/MC-004-instance-authz-ownership-tenancy.md) | approved | P0 | unassigned | Enforce per-instance authorization, ownership and tenancy |
 | [MC-005](tasks/MC-005-api-v1-consistency.md) | review | P0 | api / Codex | Introduce API v1 consistency pass |
 | [MC-006](tasks/MC-006-repo-hygiene-and-license.md) | approved | P0 | unassigned | Commit the workflow files and add a licence |
@@ -31,4 +31,4 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-025](tasks/MC-025-autoscaling-groups.md) | backlog | P4 | unassigned | Add autoscaling groups |
 | [MC-026](tasks/MC-026-high-availability-control-plane.md) | backlog | P4 | unassigned | Make the control plane highly available |
 
-MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 on 2026-12-29 and authorized MC-003, now in review. On 2026-12-19 the human assigned MC-005's idempotent instance create slice to Automation Lab; it moves to `in_progress` when the lab objective branch is created from the lab setup merge (see the card). MC-007 to MC-026 are proposals from the prioritised feature list (2026-12-11). They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
+MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. On 2026-12-19 the human assigned MC-005's idempotent instance create slice to Automation Lab; it moves to `in_progress` when the lab objective branch is created from the lab setup merge (see the card). MC-007 to MC-026 are proposals from the prioritised feature list (2026-12-11). They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.

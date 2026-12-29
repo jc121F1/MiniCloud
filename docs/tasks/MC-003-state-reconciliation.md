@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-003
-status: review
+status: done
 priority: P0
 owner: coordinator
 assigned_to: coordinator
@@ -14,13 +14,13 @@ base_commit: e18c85d01e6189fcb22783526d11ec7be9226924
 worktree: /tmp/mc003
 handoff_commit: ba0d16f22756cf8f29d7c2f9af509d5c3c94d23b
 handoff_record: "2026-12-29 Coordinator integrated the scoped lifecycle, inventory, test and documentation changes locally and checked the diff."
-integration_commit: ba0d16f22756cf8f29d7c2f9af509d5c3c94d23b
+integration_commit: 9390149ea2d41045447ffeae65bbd81d4f34027f
 verification_record: "2026-12-29 20 focused and 595 full-build tests passed plus packaged Main drift and shutdown checks with disposable infrastructure."
-acceptance_record: ""
-worktree_cleanup_record: ""
+acceptance_record: "2026-12-29 Jack explicitly accepted MC-003 in chat after PR #73 merged."
+worktree_cleanup_record: "2026-12-29 Removed clean /tmp/mc003 after ancestry and evidence checks. Retained codex/mc003-reconciliation and verified bundle."
 blocker: ""
 blocker_owner: ""
-next_action: "Await explicit publication approval and human acceptance. Retain the worktree."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -66,4 +66,4 @@ The loop assumes a single active controller. It skips ambiguous ownership, detac
 ## Integration and acceptance
 2026-12-29 Verified the local branch using Corretto 25 and the repository wrapper with DynamoDbLocalAvailable=True and DockerE2EAvailable=True. Ran bash gradlew --offline --max-workers=3 test --tests '*ReconcilerTest' (20 passed) and bash gradlew --offline --max-workers=3 build --continue (595 passed, none skipped or failed). Checkstyle and SpotBugs main passed. The build disables SpotBugs test.
 
-The packaged Main process ran at a one-second interval against disposable Docker and DynamoDB Local. It restarted the same stopped workload, recreated a removed running workload, reversed an unwanted start, resumed synthetic STOPPING, STARTING and DELETING reservations, preserved an orphan and an unmanaged container, and stopped reconciling on shutdown. The board checker retains the pre-existing MC-001 branch and Windows checkout errors on Linux. Human acceptance and worktree closeout remain pending.
+The packaged Main process ran at a one-second interval against disposable Docker and DynamoDB Local. It restarted the same stopped workload, recreated a removed running workload, reversed an unwanted start, resumed synthetic STOPPING, STARTING and DELETING reservations, preserved an orphan and an unmanaged container, and stopped reconciling on shutdown. The board checker retains the pre-existing MC-001 branch and Windows checkout errors on Linux. Jack accepted MC-003 on 2026-12-29 after PR #73 merged as 9390149. The merge contains the full reviewed history through 0f4c949 and matches its tree. On the same date the coordinator removed the clean worker checkout and retained the local branch, verified bundle and evidence.
