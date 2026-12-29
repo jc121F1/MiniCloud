@@ -20,9 +20,9 @@ STATE = HOME / "installation.json"
 IMAGE = "eclipse-temurin:25-jdk"
 
 
-def docker(*args, timeout=30):
+def docker(*args, timeout=30, stdin=None):
     return subprocess.run(["docker", "--host", "unix:///var/run/docker.sock", *args],
-                          check=True, timeout=timeout, text=True, stdout=subprocess.PIPE).stdout.strip()
+                          check=True, timeout=timeout, text=True, input=stdin, stdout=subprocess.PIPE).stdout.strip()
 
 
 def save(state):
@@ -95,6 +95,26 @@ def start(project, uid):
     sys.exit("Service checks failed. Inspect minicloud-dev-control and metadata logs, then retry.")
 
 
+def registration(email):
+    # Login cannot distinguish an empty email index from a backend error.
+    # Only during bootstrap, check the local base table with a strong read.
+    query = dict(TableName="MiniCloudUserStore", ConsistentRead=True,
+                 ProjectionExpression="userId,accountId", FilterExpression="email = :email",
+                 ExpressionAttributeValues={":email": {"S": email}})
+    result = json.loads(docker(
+        "exec", "-i", "minicloud-dev-metadata", "curl", "-fsS", "--max-time", "5",
+        "--aws-sigv4", "aws:amz:us-east-1:dynamodb", "-u", "dummy:dummy",
+        "-H", "Content-Type: application/x-amz-json-1.0",
+        "-H", "X-Amz-Target: DynamoDB_20120810.Scan", "-d", "@-", "http://localhost:8000/",
+        stdin=json.dumps(query)))
+    if result.get("LastEvaluatedKey") or len(result["Items"]) > 1:
+        sys.exit("Incomplete or ambiguous metadata lookup. Cannot confirm first owner.")
+    if result["Items"]:
+        item = result["Items"][0]
+        return [item["userId"]["S"], item["accountId"]["S"]]
+    return None
+
+
 def claim(state, email, password):
     credentials = dict(email=email, password=password)
     if state.get("email", email) != email:
@@ -106,23 +126,25 @@ def claim(state, email, password):
                                   n=16384, r=8, p=1).hex()
         if "email" in state and not secrets.compare_digest(state["pending"], verifier):
             sys.exit("Conflict. Resume with the original owner credentials.")
-        status, session = api(7071, "/users/login", credentials)
-        if status == 200:
+        existing = registration(email)
+        if existing:
             if "email" not in state:
                 sys.exit("Choose an unused email. Existing users cannot claim setup.")
-            state["owner"] = [session["subjectId"], session["accountId"]]
+            status, session = api(7071, "/users/login", credentials)
+            if status != 200 or [session["subjectId"], session["accountId"]] != existing:
+                sys.exit("Pending owner login failed. Check metadata and retry.")
+            state["owner"] = existing
         else:
-            # DynamoDB UserStore currently surfaces an empty email index as HTTP 500.
-            # Registration enforces uniqueness even if this read was inconclusive.
-            if status == 401:
-                sys.exit("Login rejected. Check the original password or use an unused email for new setup.")
-            if status not in (404, 500):
-                sys.exit(f"Cannot check registration (HTTP {status}). Check metadata and retry.")
+            fresh = "email" not in state
             state.update(email=email, pending=verifier)
             save(state)
             status, created = api(7071, "/users/create", dict(userEmail=email, password=password))
+            if fresh and status in (400, 401, 403, 409, 422):
+                del state["pending"], state["email"]
+                save(state)
+                sys.exit("Registration rejected. Check the email and password and retry.")
             if status != 200:
-                sys.exit("Registration conflict or unavailable metadata. Retry with original credentials.")
+                sys.exit("Registration outcome unknown. Retry with original credentials.")
             state["owner"] = [created["userId"], created["accountId"]]
         del state["pending"]
         save(state)

@@ -21,6 +21,9 @@ class SetupTest(unittest.TestCase):
         override = patch.multiple(setup, HOME=self.home, STATE=self.state)
         override.start()
         self.addCleanup(override.stop)
+        lookup = patch("setup.registration", return_value=None)
+        self.lookup = lookup.start()
+        self.addCleanup(lookup.stop)
         setup.save(dict(project="mc-test"))
 
     def claim(self, email=None, password=None):
@@ -28,9 +31,10 @@ class SetupTest(unittest.TestCase):
 
     @patch("setup.api")
     def test_lost_response_and_reclaim(self, api):
-        api.side_effect = [(500, None), ConnectionResetError()]
+        api.side_effect = [ConnectionResetError()]
         with self.assertRaises(ConnectionResetError):
             self.claim()
+        self.lookup.return_value = self.owner
         api.reset_mock()
         with self.assertRaisesRegex(SystemExit, "Conflict"):
             self.claim(password="different")
@@ -53,6 +57,7 @@ class SetupTest(unittest.TestCase):
 
     @patch("setup.api")
     def test_existing_user_cannot_claim_fresh_install(self, api):
+        self.lookup.return_value = self.owner
         api.return_value = (200, self.session)
         with self.assertRaisesRegex(SystemExit, "unused email"):
             self.claim()
@@ -60,11 +65,36 @@ class SetupTest(unittest.TestCase):
 
     @patch("setup.api")
     def test_protected_operation_required(self, api):
-        api.side_effect = [(500, None), (200, dict(userId="u-test", accountId="a-test")),
+        api.side_effect = [(200, dict(userId="u-test", accountId="a-test")),
                            (200, self.session), (403, None)]
         with self.assertRaisesRegex(SystemExit, "Instance list failed"):
             self.claim()
         self.assertEqual(self.owner, json.loads(self.state.read_text())["owner"])
+
+    @patch("setup.api")
+    def test_failed_lookup_and_rejected_create_cannot_adopt_existing_user(self, api):
+        self.lookup.side_effect = [OSError(), None, self.owner]
+        api.side_effect = [(409, None), (200, self.session)]
+        with self.assertRaises(OSError):
+            self.claim()
+        api.assert_not_called()
+        with self.assertRaisesRegex(SystemExit, "Registration rejected"):
+            self.claim()
+        with self.assertRaisesRegex(SystemExit, "unused email"):
+            self.claim()
+        self.assertEqual(json.loads(self.state.read_text()), {"project": "mc-test"})
+        self.assertEqual(api.call_count, 1)
+
+    @patch("setup.api")
+    def test_uncertain_claim_survives_conflict_and_failed_login(self, api):
+        self.lookup.side_effect = [None, None, self.owner]
+        api.side_effect = [(500, None), (409, None), (500, None)]
+        for message in ("outcome unknown", "outcome unknown", "Pending owner login failed"):
+            with self.assertRaisesRegex(SystemExit, message):
+                self.claim()
+            self.assertIn("pending", json.loads(self.state.read_text()))
+        with self.assertRaisesRegex(SystemExit, "Conflict"):
+            self.claim(email="different@example.invalid")
 
     @patch("setup.shutil.which", return_value=None)
     def test_missing_docker(self, _):

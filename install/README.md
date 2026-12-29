@@ -75,3 +75,11 @@ docker --host unix:///var/run/docker.sock compose --env-file /dev/null -p "$proj
 Run offline checks with `python3 -B install/test_setup.py`. The control plane
 now accepts `MINICLOUD_METADATA_ENDPOINT` and still defaults to
 `http://localhost:8000` outside this deployment. No API or table schema changes.
+
+First claim and uncertain retries use a consistent read of the local user
+table through the metadata container. Only IDs for the supplied email are
+requested. Setup refuses an incomplete scan (one DynamoDB page maximum).
+Routine logins use the API. Recovery covers interrupted setup and lost replies
+after registration commits. The existing registration service writes account
+and user separately. A control-plane crash between those writes may leave an
+orphan account. This installer cannot repair partial database writes.
