@@ -7,12 +7,7 @@ import jc121f1.wbs.WebServiceBootstrap;
 import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 import jc121f1.wbs.handlers.RootHandler;
 import jc121f1.wbs.handlers.auth.AuthenticateHandler;
-import jc121f1.wbs.handlers.instance.CreateInstanceHandler;
-import jc121f1.wbs.handlers.instance.DeleteInstanceHandler;
-import jc121f1.wbs.handlers.instance.GetInstanceHandler;
-import jc121f1.wbs.handlers.instance.ListInstanceHandler;
-import jc121f1.wbs.handlers.instance.StartInstanceHandler;
-import jc121f1.wbs.handlers.instance.StopInstanceHandler;
+import jc121f1.wbs.handlers.instance.InstanceHandlers;
 
 import javax.inject.Inject;
 
@@ -39,12 +34,7 @@ public class InstanceWebService extends WebService {
     @Override
     public Javalin create() {
         RootHandler rootHandler = component.rootHandler();
-        GetInstanceHandler getInstanceHandler = component.getInstanceHandler();
-        ListInstanceHandler listInstanceHandler = component.listInstanceHandler();
-        CreateInstanceHandler createInstanceHandler = component.createInstanceHandler();
-        DeleteInstanceHandler deleteInstanceHandler = component.deleteInstanceHandler();
-        StopInstanceHandler stopInstanceHandler = component.stopInstanceHandler();
-        StartInstanceHandler startInstanceHandler = component.startInstanceHandler();
+        InstanceHandlers handlers = component.instanceHandlers();
         AuthenticateHandler authenticateHandler = component.authenticateHandler();
         //Boolean debug = component.debug();
         Boolean disableJmDNS = component.disableJmDNS();
@@ -56,12 +46,12 @@ public class InstanceWebService extends WebService {
                 get(rootHandler);
 
                 path("instances", () -> {
-                    get(listInstanceHandler);
-                    post(createInstanceHandler);
-                    post("delete", deleteInstanceHandler);
-                    post("stop", stopInstanceHandler);
-                    post("start", startInstanceHandler);
-                    post("describe", getInstanceHandler);
+                    get(handlers::list);
+                    post(handlers::create);
+                    post("delete", handlers::delete);
+                    post("stop", handlers::stop);
+                    post("start", handlers::start);
+                    post("describe", handlers::get);
                 });
             });
         });

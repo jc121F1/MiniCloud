@@ -5,6 +5,7 @@ import jc121f1.dagger.auth.AuthWebServiceComponent;
 import jc121f1.wbs.WebService;
 import jc121f1.wbs.WebServiceBootstrap;
 import jc121f1.wbs.handlers.auth.AuthOperation;
+import jc121f1.wbs.handlers.auth.AuthHandlers;
 import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 
 import javax.inject.Inject;
@@ -31,6 +32,7 @@ public class AuthWebService extends WebService {
 
     @Override
     public Javalin create() {
+        AuthHandlers handlers = component.authHandlers();
         Boolean disableJmDNS = component.disableJmDNS();
         MiniCloudExceptionMapper exceptionMapper = component.exceptionMapper();
         return WebServiceBootstrap.create(new WebServiceBootstrap.Options(
@@ -39,16 +41,16 @@ public class AuthWebService extends WebService {
             config.routes.apiBuilder(() -> {
                 get(component.rootHandler());
                 path("users", () -> {
-                    post("create", component.createUserHandler(), AuthOperation.CREATE_USER);
-                    post("describe", component.getUserHandler(), AuthOperation.DESCRIBE_USER);
-                    post("delete", component.deleteUserHandler(), AuthOperation.DELETE_USER);
-                    post("transfer-ownership", component.transferOwnershipHandler(), AuthOperation.TRANSFER_OWNERSHIP);
-                    post("login", component.loginHandler());
+                    post("create", handlers::createUser, AuthOperation.CREATE_USER);
+                    post("describe", handlers::getUser, AuthOperation.DESCRIBE_USER);
+                    post("delete", handlers::deleteUser, AuthOperation.DELETE_USER);
+                    post("transfer-ownership", handlers::transferOwnership, AuthOperation.TRANSFER_OWNERSHIP);
+                    post("login", handlers::login);
                 });
                 path("credentials", () -> {
-                    post("generate", component.generateCredentialHandler());
-                    post("exchange", component.exchangeServiceCredentialHandler());
-                    post("invalidate", component.invalidateCredentialHandler(), AuthOperation.INVALIDATE_CREDENTIAL);
+                    post("generate", handlers::generateCredential);
+                    post("exchange", handlers::exchangeServiceCredential);
+                    post("invalidate", handlers::invalidateCredential, AuthOperation.INVALIDATE_CREDENTIAL);
                 });
             });
         });

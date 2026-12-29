@@ -13,8 +13,11 @@ import software.amazon.awssdk.enhanced.dynamodb.DynamoDbAsyncTable;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 import software.amazon.awssdk.enhanced.dynamodb.Expression;
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient;
+import software.amazon.awssdk.services.dynamodb.model.CancellationReason;
 import software.amazon.awssdk.services.dynamodb.model.ProjectionType;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.Put;
+import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 
 import javax.inject.Inject;
@@ -25,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Singleton
@@ -32,6 +36,9 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
 
     public static final String INSTANCE_GSI = "InstanceNameIndex";
     private static final String TABLE_NAME = "MiniCloudInstanceStore";
+    private static final String CLIENT_TOKEN_CONSTRAINT = "clientToken";
+    private static final String TRANSACTION_CONFLICT = "TransactionConflict";
+    private static final int MAX_TOKEN_CONFLICT_RETRIES = 20;
 
     @Inject
     public DynamoDbInstanceStore(final DynamoDbAsyncClient dynamoDbClient) {
@@ -56,9 +63,77 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 tableName,
                 TableSchema.fromImmutableClass(Instance.class),
                 Instance::id,
-                List.of(new UniqueConstraint<>("name", Instance::name)),
+                List.of(new UniqueConstraint<>("name", Instance::name),
+                        new UniqueConstraint<>(CLIENT_TOKEN_CONSTRAINT,
+                                DynamoDbInstanceStore::clientTokenKey)),
                 List.of(new GlobalSecondaryIndexDefinition(INSTANCE_GSI, ProjectionType.ALL))
         );
+    }
+
+    private static String clientTokenKey(Instance instance) {
+        return instance.clientToken() == null
+                ? null
+                : instance.accountId() + "#" + instance.clientToken();
+    }
+
+    @Override
+    public CompletableFuture<Instance> create(Instance instance) {
+        return createWithConflictRetry(instance, 0);
+    }
+
+    private CompletableFuture<Instance> createWithConflictRetry(Instance instance, int attempt) {
+        return super.create(instance).handle((ignored, error) -> {
+            if (error == null) {
+                return CompletableFuture.completedFuture(instance);
+            }
+            Throwable cause = unwrap(error);
+            if (attempt < MAX_TOKEN_CONFLICT_RETRIES && sameTokenCreateInFlight(instance, cause)) {
+                // Only a competing create holding the same account-scoped token justifies waiting:
+                // it may still be committing the token reservation. Name-only contention with a
+                // different (or absent) token is reported immediately instead of being delayed.
+                return CompletableFuture.supplyAsync(() -> null,
+                                CompletableFuture.delayedExecutor(10L * (attempt + 1), TimeUnit.MILLISECONDS))
+                        .thenCompose(ignoredRetry -> createWithConflictRetry(instance, attempt + 1));
+            }
+            throw mutationFailure(error);
+        }).thenCompose(future -> future);
+    }
+
+    /**
+     * DynamoDB reports cancellation reasons in transaction-item order, so a conflict on the
+     * token-lock item is the only signal that another create is racing for this exact
+     * account + clientToken. A conflict limited to the name lock belongs to a different token.
+     */
+    private boolean sameTokenCreateInFlight(Instance instance, Throwable cause) {
+        if (instance.clientToken() == null || !(cause instanceof TransactionCanceledException canceled)) {
+            return false;
+        }
+        List<CancellationReason> reasons = canceled.cancellationReasons();
+        if (reasons == null) {
+            return false;
+        }
+        int tokenLockIndex = tokenLockIndex(instance);
+        return tokenLockIndex >= 0
+                && tokenLockIndex < reasons.size()
+                && reasons.get(tokenLockIndex) != null
+                && TRANSACTION_CONFLICT.equals(reasons.get(tokenLockIndex).code());
+    }
+
+    private int tokenLockIndex(Instance instance) {
+        String tokenKey = clientTokenKey(instance);
+        if (tokenKey == null) {
+            return -1;
+        }
+        String tokenLockId = uniqueLockId(CLIENT_TOKEN_CONSTRAINT, tokenKey);
+        List<TransactWriteItem> items = createItems(instance);
+        for (int index = 0; index < items.size(); index++) {
+            Put put = items.get(index).put();
+            if (put != null && put.item().values().stream()
+                    .anyMatch(value -> tokenLockId.equals(value.s()))) {
+                return index;
+            }
+        }
+        return -1;
     }
 
     @Override
@@ -100,8 +175,10 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
         while (cause instanceof CompletionException && cause.getCause() != null) {
             cause = cause.getCause();
         }
-        if (cause instanceof TransactionCanceledException canceled && canceled.cancellationReasons().stream()
-                .anyMatch(reason -> "ConditionalCheckFailed".equals(reason.code()))) {
+        if (cause instanceof TransactionCanceledException canceled && canceled.cancellationReasons() != null
+                && canceled.cancellationReasons().stream().anyMatch(reason -> reason != null
+                && ("ConditionalCheckFailed".equals(reason.code())
+                || "TransactionConflict".equals(reason.code())))) {
             return new ConflictException("Instance changed concurrently or name is already in use");
         }
         return cause instanceof RuntimeException runtime ? runtime : new CompletionException(cause);
@@ -117,5 +194,15 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                     }
                     return instances.stream().findFirst();
                 });
+    }
+
+    @Override
+    public CompletableFuture<Optional<Instance>> getByClientToken(String accountId, String clientToken) {
+        Objects.requireNonNull(accountId, "accountId");
+        Objects.requireNonNull(clientToken, "clientToken");
+        return findByUniqueConstraint(CLIENT_TOKEN_CONSTRAINT, accountId + "#" + clientToken)
+                .thenApply(instance -> instance.filter(holder ->
+                        Objects.equals(accountId, holder.accountId())
+                                && Objects.equals(clientToken, holder.clientToken())));
     }
 }

@@ -1,0 +1,98 @@
+# Trusted CI for Automation Lab objective delivery, adapted from automation-lab's
+# deployment/drafts/objective-check.yml (ci-unit job) for MiniCloud's Java build.
+#
+# The job is named "ci-unit <tested sha> <evaluator revision>". For a pull request the tested SHA
+# is GitHub's test merge (github.sha); for a push to an objective branch it is the pushed commit.
+# LAB_EVALUATOR_REVISION is an owner-set repository variable naming the pinned evaluator commit.
+# The pinned tests in lab/evaluator at that commit are copied over the candidate's test tree, so a
+# candidate cannot change the tests it is judged by. The candidate's own build still runs its own
+# Gradle files and tests (candidate-controlled); lab/evaluator/check_structure.py flags edits to them.
+# The job runs on a GitHub-hosted runner because it needs Docker for DynamoDB Local and the
+# instance image; the lab's self-hosted lab-2c4g runner has no Docker.
+name: Objective check
+
+on:
+  pull_request:
+    branches: ["lab/objective-*"]
+  push:
+    branches: ["lab/objective-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: objective-check-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  ci-unit:
+    name: ci-unit ${{ github.sha }} ${{ vars.LAB_EVALUATOR_REVISION }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Require a pinned evaluator
+        env:
+          EVALUATOR: ${{ vars.LAB_EVALUATOR_REVISION }}
+        run: |
+          echo "$EVALUATOR" | grep -Eq '^[0-9a-f]{40}$' || { echo "LAB_EVALUATOR_REVISION is not a full SHA"; exit 1; }
+
+      - name: Check out the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Check out the pinned evaluator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.LAB_EVALUATOR_REVISION }}
+          path: evaluator
+          persist-credentials: false
+
+      - name: Confirm the exact tested commit
+        env:
+          TESTED: ${{ github.sha }}
+        run: test "$(git -C candidate rev-parse HEAD)" = "$TESTED"
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'corretto'
+
+      - name: Start DynamoDB Local
+        run: docker run --detach --name dynamodb-local --publish 8000:8000 amazon/dynamodb-local:3.3.0 -jar DynamoDBLocal.jar -inMemory -sharedDb
+
+      - name: Wait for DynamoDB Local
+        run: |
+          for attempt in {1..30}; do
+            if curl --silent --output /dev/null http://localhost:8000; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs dynamodb-local
+          exit 1
+
+      - name: Pull MiniCloud instance image
+        run: docker pull jc121f1/alpine:latest
+
+      # Replaces anything the candidate put in the lab test package with the pinned copies.
+      - name: Install the pinned evaluator tests
+        run: |
+          source="$GITHUB_WORKSPACE/evaluator/lab/evaluator"
+          target="$GITHUB_WORKSPACE/candidate/src/test/java/jc121f1/lab"
+          test -d "$source" && test ! -L "$source" || { echo "Evaluator revision has no lab/evaluator"; exit 1; }
+          ls "$source"/*.java > /dev/null || { echo "Evaluator revision has no pinned tests"; exit 1; }
+          rm -rf -- "$target"
+          mkdir -p -- "$target"
+          cp -- "$source"/*.java "$target"/
+          ls -l "$target"
+
+      - name: Build with Gradle Wrapper
+        working-directory: candidate
+        env:
+          DynamoDbLocalAvailable: 'True'
+          DockerE2EAvailable: 'True'
+        run: ./gradlew build --no-daemon

@@ -6,7 +6,7 @@ plugins {
     idea
     jacoco
     checkstyle
-    id("io.freefair.lombok") version "9.5.0"
+    id("io.freefair.lombok") version "9.7.0"
     id("com.gradleup.shadow") version "9.6.1"
     id("com.github.spotbugs") version "6.5.11"
     id("org.openapi.generator") version "7.25.0"
@@ -49,7 +49,7 @@ dependencies {
     runtimeOnly("org.glassfish.expressly:expressly:6.0.0")
     implementation("com.google.dagger:dagger:2.60.1")
     implementation("org.slf4j:slf4j-api:2.0.20")
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.22.2")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.22.3")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.22.2")
     implementation("com.github.docker-java:docker-java:3.7.1")
     implementation("org.jmdns:jmdns:3.6.3")
@@ -64,11 +64,11 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.assertj:assertj-core:3.27.7")
-    testImplementation("org.mockito:mockito-junit-jupiter:5.23.0")
+    testImplementation("org.mockito:mockito-junit-jupiter:5.24.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("io.javalin:javalin-testtools:7.2.3")
-    testImplementation("org.awaitility:awaitility:4.3.0")
-    mockitoAgent("org.mockito:mockito-core:5.23.0")  { isTransitive = false }
+    testImplementation("org.awaitility:awaitility:4.4.0")
+    mockitoAgent("org.mockito:mockito-core:5.24.0")  { isTransitive = false }
 
     annotationProcessor("com.google.dagger:dagger-compiler:2.60.1")
     annotationProcessor("io.javalin.community.openapi:openapi-annotation-processor:$openapi")
