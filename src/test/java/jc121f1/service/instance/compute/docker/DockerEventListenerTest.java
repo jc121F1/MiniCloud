@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.io.Closeable;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @MiniCloudTest
 public class DockerEventListenerTest {
@@ -243,6 +245,38 @@ public class DockerEventListenerTest {
             Event recoveredEvent = event(CONTAINER_ID, "start");
             captor.getAllValues().get(1).onNext(recoveredEvent);
             Assertions.assertThat(afterReconnect).isCompletedWithValue(recoveredEvent);
+        }
+
+        @Test
+        void stalledReconnectDoesNotBlockRegistrationOrClose() throws Exception {
+            CountDownLatch reconnecting = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            Mockito.doAnswer(call -> {
+                reconnecting.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return call.getArgument(0);
+            }).when(eventsCmd).exec(Mockito.any());
+
+            callback.onComplete();
+            try {
+                Assertions.assertThat(reconnecting.await(3, TimeUnit.SECONDS)).isTrue();
+                CompletableFuture<Event> pending = CompletableFuture.supplyAsync(() ->
+                        eventListener.waitFor(CONTAINER_ID, EventAction.START)).get(2, TimeUnit.SECONDS);
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        eventListener.close();
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                }).get(3, TimeUnit.SECONDS);
+                Assertions.assertThat(pending).isCancelled();
+            } finally {
+                release.countDown();
+            }
         }
 
         @Test
