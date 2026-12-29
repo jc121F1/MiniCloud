@@ -11,13 +11,17 @@ public class DockerContainer {
     private final String name;
     private final String instanceId;
     private final String imageId;
+    private final boolean awaitingPinCheck;
     private final ComputeStatus status;
 
     /** Docker container IDs are immutable. Only trust this ID for the build observed with it. */
     public DockerContainer checkedFor(Instance instance) {
         String pin = instance.imageDigest();
-        if (pin == null || pin.equals(imageId) || status == ComputeStatus.IMAGE_MISMATCH) {
+        if (status == ComputeStatus.IMAGE_MISMATCH) {
             return this;
+        }
+        if (pin == null || pin.equals(imageId)) {
+            return awaitingPinCheck ? toBuilder().awaitingPinCheck(false).build() : this;
         }
         return toBuilder().status(ComputeStatus.IMAGE_MISMATCH).build();
     }

@@ -357,6 +357,7 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                         DockerContainer.builder()
                                 .id(container.getId())
                                 .imageId(container.getImageId())
+                                .awaitingPinCheck(true)
                                 .name(container.getNames()[0])
                                 .instanceId(instanceId)
                                 .status(ComputeStatus.fromDockerContainer(container))
@@ -435,7 +436,8 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
 
     private void publishInstanceHealthEvent(DockerContainerEvent event) {
         instanceToContainer.values().stream()
-                .filter(container -> container.getStatus() != ComputeStatus.IMAGE_MISMATCH
+                .filter(container -> !container.isAwaitingPinCheck()
+                        && container.getStatus() != ComputeStatus.IMAGE_MISMATCH
                         && container.getId().equals(event.containerId()))
                 .findFirst()
                 .ifPresent(container -> eventBus.publish(new InstanceHealthEvent(

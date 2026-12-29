@@ -186,6 +186,20 @@ class DockerBackendEventLifecycleTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void discoveredContainerCannotPublishHealthUntilItsImageIsChecked() throws Exception {
+        try (DockerComputeBackend backend = backend(Runnable::run)) {
+            ArgumentCaptor<Consumer<DockerContainerEvent>> captor = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(DockerContainerEvent.class), captor.capture());
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.HEALTHY));
+            Mockito.verify(events, Mockito.never()).publish(Mockito.any());
+            backend.describeStatuses(List.of(instance));
+            captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.UNHEALTHY));
+            Mockito.verify(events).publish(new InstanceHealthEvent("i-1", EventAction.UNHEALTHY));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void supersededHealthInspectionDoesNotPublishAnOlderEvent() throws Exception {
         ArrayDeque<Runnable> pending = new ArrayDeque<>();
         AtomicBoolean queue = new AtomicBoolean();
@@ -198,6 +212,7 @@ class DockerBackendEventLifecycleTest {
         })) {
             ArgumentCaptor<Consumer<DockerContainerEvent>> captor = ArgumentCaptor.forClass(Consumer.class);
             Mockito.verify(events).subscribe(Mockito.eq(DockerContainerEvent.class), captor.capture());
+            backend.describeStatuses(List.of(instance));
             queue.set(true);
             captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.UNHEALTHY));
             captor.getValue().accept(new DockerContainerEvent("container-1", EventAction.HEALTHY));
