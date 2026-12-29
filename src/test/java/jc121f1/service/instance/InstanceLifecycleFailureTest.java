@@ -3,8 +3,10 @@ package jc121f1.service.instance;
 import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.api.request.StartInstanceRequest;
+import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.mockito.ArgumentCaptor;
 
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -90,6 +93,37 @@ class InstanceLifecycleFailureTest {
 
         service.start(caller, startRequest());
 
+        Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void wrappedCreateTransportTimeoutLeavesStartingForDiscovery() {
+        Mockito.when(store.create(Mockito.any())).thenAnswer(call ->
+                CompletableFuture.completedFuture(call.getArgument(0)));
+        Mockito.when(backend.create(Mockito.any())).thenReturn(CompletableFuture.failedFuture(
+                new IllegalStateException("Docker transport failed", new SocketTimeoutException("response lost"))));
+
+        Instance created = service.create(caller, CreateInstanceRequest.builder().name("example").cpu(1).memory(8).build());
+
+        Assertions.assertThat(created.state()).isEqualTo(InstanceState.STARTING);
+        Mockito.verify(store).create(created);
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verify(backend, Mockito.never()).start(Mockito.any());
+    }
+
+    @Test
+    void cancelledStopRetainsTheOriginalStopReservation() {
+        Instance running = stopped.toBuilder().state(InstanceState.RUNNING).build();
+        Instance stopping = running.toBuilder().state(InstanceState.STOPPING).revision(2L).build();
+        Mockito.when(store.get("i-1")).thenReturn(CompletableFuture.completedFuture(Optional.of(running)));
+        Mockito.when(store.update(Mockito.any(), Mockito.any())).thenReturn(CompletableFuture.completedFuture(stopping));
+        CompletableFuture<Void> operation = new CompletableFuture<>();
+        Mockito.when(backend.stop(stopping)).thenReturn(operation);
+
+        service.stop(caller, StopInstanceRequest.builder().instanceId("i-1").build());
+        operation.cancel(false);
+
+        Mockito.verify(backend).stop(stopping);
         Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
     }
 

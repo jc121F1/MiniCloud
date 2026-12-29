@@ -4,6 +4,7 @@ import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
+import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
@@ -26,6 +27,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 class InstanceShutdownTest {
     private static final AuthenticatedSession CALLER = new AuthenticatedSession("a-1", "u-1",
@@ -113,6 +116,45 @@ class InstanceShutdownTest {
         operation.completeExceptionally(new CancellationException("backend closed"));
         Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
         Mockito.verify(backend, Mockito.never()).start(Mockito.any());
+    }
+
+    @Test
+    void successfulCreateAfterCloseDoesNotDispatchStart() {
+        CompletableFuture<Void> create = new CompletableFuture<>();
+        Mockito.when(store.create(Mockito.any())).thenAnswer(call ->
+                CompletableFuture.completedFuture(call.getArgument(0)));
+        Mockito.when(backend.create(Mockito.any())).thenReturn(create);
+        service.create(CALLER, CreateInstanceRequest.builder().name("example").cpu(1).memory(8).build());
+
+        service.close();
+        create.complete(null);
+
+        Mockito.verify(backend, Mockito.never()).start(Mockito.any());
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void successfulDeleteAfterCloseKeepsTheReservationForRecovery() throws Exception {
+        Instance deleting = instance(InstanceState.DELETING);
+        Mockito.when(store.get("i-1")).thenReturn(CompletableFuture.completedFuture(Optional.of(deleting)));
+        CountDownLatch dispatched = new CountDownLatch(1);
+        CompletableFuture<Void> delete = new CompletableFuture<>();
+        Mockito.when(backend.delete(deleting)).thenAnswer(call -> {
+            dispatched.countDown();
+            return delete;
+        });
+        CompletableFuture<Void> request = CompletableFuture.runAsync(() ->
+                service.delete(CALLER, DeleteInstanceRequest.builder().instanceId("i-1").build()));
+        try {
+            Assertions.assertThat(dispatched.await(2, TimeUnit.SECONDS)).isTrue();
+            service.close();
+        } finally {
+            delete.complete(null);
+        }
+
+        Assertions.assertThatThrownBy(() -> request.get(2, TimeUnit.SECONDS))
+                .hasRootCauseMessage("Instance service is closed");
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
     }
 
     @Test

@@ -8,7 +8,9 @@ import com.google.common.base.Preconditions;
 import jc121f1.services.instance.events.EventBus;
 
 import javax.inject.Inject;
+import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
@@ -42,6 +44,7 @@ public class DockerEventListener implements AutoCloseable {
     private final AtomicBoolean reconnectScheduled = new AtomicBoolean();
     private volatile long reconnectDelayMillis;
     private volatile long generation;
+    private final Object initializationLock = new Object();
     private volatile boolean initialized;
 
     @Inject
@@ -77,28 +80,63 @@ public class DockerEventListener implements AutoCloseable {
         reconnectExecutor = Executors.newSingleThreadScheduledExecutor(factory);
     }
 
-    public synchronized void initialize() {
-        if (closed.get()) {
-            throw new IllegalStateException("Docker event listener is closed");
+    public void initialize() {
+        synchronized (initializationLock) {
+            if (closed.get()) {
+                throw new IllegalStateException("Docker event listener is closed");
+            }
+            if (initialized) {
+                return;
+            }
+            try {
+                connect();
+                if (closed.get()) {
+                    throw new IllegalStateException("Docker event listener is closed");
+                }
+                initialized = true;
+            } catch (RuntimeException | Error failure) {
+                reconnectExecutor.shutdownNow();
+                throw failure;
+            }
         }
-        if (initialized) {
-            return;
+    }
+
+    private void connect() {
+        ResultCallback.Adapter<Event> newCallback;
+        synchronized (this) {
+            if (closed.get()) {
+                return;
+            }
+            newCallback = callbackFor(++generation);
+            callback = newCallback;
+            terminalFailure.set(null);
         }
+        // SDK subscription may block. Keep wait registration and shutdown independent of it.
         try {
-            connect();
-            initialized = true;
+            dockerClient.eventsCmd().exec(newCallback);
         } catch (RuntimeException | Error failure) {
-            reconnectExecutor.shutdownNow();
+            try {
+                newCallback.close();
+            } catch (Exception cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
             throw failure;
         }
     }
 
-    private synchronized void connect() {
-        if (closed.get()) {
-            return;
-        }
-        long thisGeneration = ++generation;
-        ResultCallback.Adapter<Event> newCallback = new ResultCallback.Adapter<>() {
+    private ResultCallback.Adapter<Event> callbackFor(long thisGeneration) {
+        return new ResultCallback.Adapter<>() {
+            @Override
+            public void onStart(Closeable stream) {
+                super.onStart(stream);
+                if (closed.get() || thisGeneration != generation) {
+                    try {
+                        super.close();
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException(failure);
+                    }
+                }
+            }
 
             @Override
             public void onNext(Event event) {
@@ -117,14 +155,17 @@ public class DockerEventListener implements AutoCloseable {
                         "Docker event actor must not be null");
                 EventKey key = new EventKey(actor.getId(), action.get());
 
+                // A subscriber can cancel the wait and register a retry during publication.
+                CompletableFuture<Event> future = pendingEvents.get(key);
+                if (closed.get() || thisGeneration != generation || terminalFailure.get() != null) {
+                    return;
+                }
                 eventBus.publish(new DockerContainerEvent(
                         actor.getId(),
                         action.get()
                 ));
 
-                CompletableFuture<Event> future = pendingEvents.remove(key);
-
-                if (future != null) {
+                if (future != null && pendingEvents.remove(key, future)) {
                     future.complete(event);
                 }
             }
@@ -140,27 +181,18 @@ public class DockerEventListener implements AutoCloseable {
             }
         };
 
-        try {
-            callback = newCallback;
-            terminalFailure.set(null);
-            dockerClient.eventsCmd().exec(newCallback);
-        } catch (RuntimeException | Error failure) {
-            // A failed startup may already have opened a stream.
-            try {
-                newCallback.close();
-            } catch (Exception cleanupFailure) {
-                failure.addSuppressed(cleanupFailure);
-            }
-            throw failure;
-        }
     }
 
     private void streamFailed(long failedGeneration, Throwable failure) {
-        if (closed.get() || failedGeneration != generation) {
-            return;
+        Map<EventKey, CompletableFuture<Event>> failedWaits;
+        synchronized (this) {
+            if (closed.get() || failedGeneration != generation || !terminalFailure.compareAndSet(null, failure)) {
+                return;
+            }
+            failedWaits = Map.copyOf(pendingEvents);
+            pendingEvents.clear();
         }
-        terminalFailure.set(failure);
-        pendingEvents.forEach((key, future) -> future.completeExceptionally(failure));
+        // Completion can synchronously inspect Docker. Allow reconnect even if inspection blocks.
         if (reconnectScheduled.compareAndSet(false, true)) {
             long delay = reconnectDelayMillis;
             reconnectDelayMillis = Math.min(maximumReconnectDelayMillis, Math.max(delay + 1, delay * 2));
@@ -179,9 +211,10 @@ public class DockerEventListener implements AutoCloseable {
                 reconnectScheduled.set(false);
             }
         }
+        failedWaits.values().forEach(future -> future.completeExceptionally(failure));
     }
 
-    public CompletableFuture<Event> waitFor(
+    public synchronized CompletableFuture<Event> waitFor(
             String containerId,
             EventAction action
     ) {
@@ -224,11 +257,13 @@ public class DockerEventListener implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() throws IOException {
-        if (!closed.compareAndSet(false, true)) {
-            return;
+    public void close() throws IOException {
+        synchronized (this) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            terminate(new CancellationException("Docker event listener is closed"));
         }
-        terminate(new CancellationException("Docker event listener is closed"));
         reconnectExecutor.shutdownNow();
         Thread thread = reconnectThread.get();
         if (thread != null && thread != Thread.currentThread()) {

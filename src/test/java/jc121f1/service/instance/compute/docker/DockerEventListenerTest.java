@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.io.Closeable;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @MiniCloudTest
 public class DockerEventListenerTest {
@@ -100,6 +102,24 @@ public class DockerEventListenerTest {
                             EventAction.START
                     ));
             Assertions.assertThat(future).isCompleted();
+        }
+
+        @Test
+        void publicationCannotCompleteARetryRegisteredDuringTheSameEvent() {
+            CompletableFuture<Event> original = eventListener.waitFor(CONTAINER_ID, EventAction.START);
+            CompletableFuture<CompletableFuture<Event>> retry = new CompletableFuture<>();
+            Mockito.doAnswer(invocation -> {
+                original.cancel(false);
+                retry.complete(eventListener.waitFor(CONTAINER_ID, EventAction.START));
+                return null;
+            }).doNothing().when(eventBus).publish(Mockito.any());
+
+            callback.onNext(event(CONTAINER_ID, "start"));
+
+            Assertions.assertThat(retry.join()).isNotDone();
+            Event next = event(CONTAINER_ID, "start");
+            callback.onNext(next);
+            Assertions.assertThat(retry.join()).isCompletedWithValue(next);
         }
 
         @Test
@@ -219,10 +239,44 @@ public class DockerEventListenerTest {
 
             CompletableFuture<Event> afterReconnect = eventListener.waitFor(CONTAINER_ID, EventAction.START);
             captor.getAllValues().get(0).onNext(Mockito.mock(Event.class));
+            captor.getAllValues().get(0).onComplete();
+            captor.getAllValues().get(0).onError(new IOException("obsolete failure"));
             Assertions.assertThat(afterReconnect).isNotDone();
             Event recoveredEvent = event(CONTAINER_ID, "start");
             captor.getAllValues().get(1).onNext(recoveredEvent);
             Assertions.assertThat(afterReconnect).isCompletedWithValue(recoveredEvent);
+        }
+
+        @Test
+        void stalledReconnectDoesNotBlockRegistrationOrClose() throws Exception {
+            CountDownLatch reconnecting = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            Mockito.doAnswer(call -> {
+                reconnecting.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return call.getArgument(0);
+            }).when(eventsCmd).exec(Mockito.any());
+
+            callback.onComplete();
+            try {
+                Assertions.assertThat(reconnecting.await(3, TimeUnit.SECONDS)).isTrue();
+                CompletableFuture<Event> pending = CompletableFuture.supplyAsync(() ->
+                        eventListener.waitFor(CONTAINER_ID, EventAction.START)).get(2, TimeUnit.SECONDS);
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        eventListener.close();
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                }).get(3, TimeUnit.SECONDS);
+                Assertions.assertThat(pending).isCancelled();
+            } finally {
+                release.countDown();
+            }
         }
 
         @Test

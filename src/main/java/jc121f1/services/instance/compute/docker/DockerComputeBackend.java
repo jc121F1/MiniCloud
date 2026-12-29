@@ -160,21 +160,12 @@ public class DockerComputeBackend implements ComputeBackend {
                 }
             });
             commandCompletion.handle((ignored, failure) -> null)
-                    .thenCompose(ignored -> event.handle((received, failure) -> failure)
-                    .thenCompose(eventFailure -> observeContainerStatus(containerId, false)
-                            .handle((status, observationFailure) -> {
-                                if (observationFailure != null) {
-                                    Throwable cause = eventFailure == null ? observationFailure : eventFailure;
-                                    return CompletableFuture.<Void>failedFuture(new ComputeOutcomeException(
-                                            "Unable to determine Docker command outcome", null, cause));
-                                }
-                                if (status == expected) {
-                                    return CompletableFuture.<Void>completedFuture(null);
-                                }
-                                return CompletableFuture.<Void>failedFuture(new ComputeOutcomeException(
-                                        "Docker command resulted in " + status + " instead of " + expected,
-                                        status, eventFailure));
-                            }).thenCompose(outcome -> outcome)))
+                    .thenCompose(ignored -> {
+                        // A pending wait may complete on the event listener or the shared timeout thread.
+                        boolean dispatchInspection = !event.isDone();
+                        return event.handle((received, failure) -> failure)
+                                .thenCompose(failure -> resolveCommand(containerId, expected, failure, dispatchInspection));
+                    })
                     .whenComplete((ignored, failure) -> {
                         if (failure == null) {
                             result.complete(null);
@@ -187,6 +178,22 @@ public class DockerComputeBackend implements ComputeBackend {
             result.completeExceptionally(failure);
         }
         return result;
+    }
+
+    private CompletableFuture<Void> resolveCommand(String containerId, ComputeStatus expected,
+                                                   Throwable eventFailure, boolean dispatchInspection) {
+        return observeContainerStatus(containerId, dispatchInspection, null)
+                .handle((status, observationFailure) -> {
+                    if (observationFailure != null) {
+                        Throwable cause = eventFailure == null ? observationFailure : eventFailure;
+                        throw new ComputeOutcomeException("Unable to determine Docker command outcome", null, cause);
+                    }
+                    if (status != expected) {
+                        throw new ComputeOutcomeException("Docker command resulted in " + status + " instead of " + expected,
+                                status, eventFailure);
+                    }
+                    return null;
+                });
     }
 
     @Override
@@ -286,54 +293,42 @@ public class DockerComputeBackend implements ComputeBackend {
         if (closed.get()) {
             return;
         }
-        if (event.action() == EventAction.HEALTHY
-                || event.action() == EventAction.UNHEALTHY) {
-            instanceToContainer.values().stream()
-                    .filter(container -> container.getId().equals(event.containerId()))
-                    .findFirst()
-                    .ifPresent(container -> observeContainerStatus(event.containerId(), true)
-                            .thenAccept(status -> {
-                                if (status == ComputeStatus.RUNNING) {
-                                    publishInstanceHealthEvent(event);
-                                }
-                            }).exceptionally(error -> null));
-            return;
+        boolean health = event.action() == EventAction.HEALTHY || event.action() == EventAction.UNHEALTHY;
+        if (instanceToContainer.values().stream().anyMatch(container -> container.getId().equals(event.containerId()))) {
+            observeContainerStatus(event.containerId(), true, health ? event : null).exceptionally(error -> null);
         }
-
-        boolean lifecycleEvent = switch (event.action()) {
-            case START, DIE -> true;
-            default -> false;
-        };
-
-        if (!lifecycleEvent) {
-            return;
-        }
-
-        instanceToContainer.forEach((instanceId, container) -> {
-            if (container.getId().equals(event.containerId())) {
-                observeContainerStatus(event.containerId(), true).exceptionally(error -> null);
-            }
-        });
     }
 
-    private CompletableFuture<ComputeStatus> observeContainerStatus(String containerId, boolean asynchronous) {
+    private CompletableFuture<ComputeStatus> observeContainerStatus(
+            String containerId, boolean asynchronous, DockerContainerEvent healthEvent) {
+        if (closed.get()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Docker backend is closed"));
+        }
         AtomicLong revision = observationRevisions.computeIfAbsent(containerId, ignored -> new AtomicLong());
         long observedRevision = revision.incrementAndGet();
         java.util.function.Supplier<ComputeStatus> inspect = () -> {
+            requireOpen();
             ComputeStatus observed;
+            String health = null;
             try {
                 InspectContainerResponse response = dockerClient.inspectContainerCmd(containerId).exec();
-                observed = Boolean.TRUE.equals(response.getState().getRunning())
-                        ? ComputeStatus.RUNNING : ComputeStatus.STOPPED;
+                Boolean running = response.getState().getRunning();
+                if (running == null) {
+                    throw new IllegalStateException("Docker inspection omitted the running state");
+                }
+                observed = running ? ComputeStatus.RUNNING : ComputeStatus.STOPPED;
+                if (healthEvent != null && response.getState().getHealth() != null) {
+                    health = response.getState().getHealth().getStatus();
+                }
             } catch (NotFoundException missing) {
                 observed = ComputeStatus.MISSING;
             }
             ComputeStatus finalObserved = observed;
-            if (revision.get() == observedRevision) {
+            if (!closed.get() && revision.get() == observedRevision) {
                 instanceToContainer.forEach((instanceId, original) -> {
                     if (original.getId().equals(containerId)) {
                         instanceToContainer.computeIfPresent(instanceId, (ignored, current) -> {
-                            if (!current.getId().equals(containerId)) {
+                            if (!current.getId().equals(containerId) || revision.get() != observedRevision) {
                                 return current;
                             }
                             return finalObserved == ComputeStatus.MISSING ? null : DockerContainer.builder()
@@ -346,12 +341,18 @@ public class DockerComputeBackend implements ComputeBackend {
                     }
                 });
             }
+            // A late event may describe a health transition that Docker has already reversed.
+            if (healthEvent != null && observed == ComputeStatus.RUNNING
+                    && healthEvent.action().name().equalsIgnoreCase(health)
+                    && !closed.get() && revision.get() == observedRevision) {
+                publishInstanceHealthEvent(healthEvent);
+            }
             return observed;
         };
-        if (asynchronous) {
-            return CompletableFuture.supplyAsync(inspect, computeExecutor);
-        }
         try {
+            if (asynchronous) {
+                return CompletableFuture.supplyAsync(inspect, computeExecutor);
+            }
             return CompletableFuture.completedFuture(inspect.get());
         } catch (RuntimeException failure) {
             return CompletableFuture.failedFuture(failure);
