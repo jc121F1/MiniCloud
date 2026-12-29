@@ -7,7 +7,7 @@ owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
 approval_record: ""
-depends_on: [MC-004]
+depends_on: [MC-031]
 files: []
 branch: ""
 base_commit: ""
@@ -24,31 +24,28 @@ next_action: "Human reviews and approves scope; coordinator records approval_rec
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
-# Add instance logs and exec
+# Authorize and execute commands in instances
 
 ## Objective
-Callers can read an instance's logs and run a command or open a shell inside it, subject to authorization.
+Authorize and execute commands in instances after the [0.1 scope](../release-0.1.md) in MC-031.
 
 ## Scope
-- Logs endpoint with tail and since options, optionally streamed.
-- Exec endpoint (command, stdin/stdout/stderr) or an attach channel.
-- New authorization actions for both.
+- Add an explicit exec action and a bounded command channel through the compute abstraction.
+- Document input, output, timeout and exit handling.
 
 ## Out of scope
 - Persistent log storage.
 - Interactive web terminal UI.
 
 ## Dependencies and contracts
-Requires MC-004 to be done.
-Add actions through the action registry per [the authorization design](../authz-design.md). Extend the compute abstraction rather than calling Docker from handlers.
+Requires [MC-031](MC-031-instance-diagnostics.md) to be done. Preserve the existing API and authorization behaviour.
 
 ## Acceptance criteria
-- [ ] Logs of a running instance are returned; stopped instances return stored output or a clear error.
-- [ ] Exec is denied without the new action.
-- [ ] Docker E2E covers logs and a simple exec.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+- [ ] A log reader without exec permission cannot run a command.
+- [ ] Docker E2E verifies permitted execution, exit code and timeout cleanup.
+- [ ] Record verification commands and results.
 
 ## Assignment
 Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).

@@ -7,7 +7,7 @@ owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
 approval_record: ""
-depends_on: [MC-002]
+depends_on: [MC-030]
 files: []
 branch: ""
 base_commit: ""
@@ -24,30 +24,27 @@ next_action: "Human reviews and approves scope; coordinator records approval_rec
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
-# Report instance metrics and health
+# Expose instance CPU and memory usage
 
 ## Objective
-Describe and a metrics endpoint show per-instance CPU and memory use and health status, and the service exposes `/health`.
+Expose instance CPU and memory usage after the [0.1 scope](../release-0.1.md) in MC-030.
 
 ## Scope
-- Stats collection from the compute backend.
-- Health status derived from the existing health event and optional container health checks.
-- Service `/health` endpoint (liveness and readiness).
+- Collect bounded backend statistics and expose authorized usage alongside existing health reporting.
+- Document units and unavailable readings.
 
 ## Out of scope
 - Prometheus export and dashboards (MC-021).
 
 ## Dependencies and contracts
-Requires MC-002 to be done.
-Build on `InstanceHealthEvent` and the event bus.
+Requires [MC-030](MC-030-instance-readiness.md) to be done. Preserve the existing API and authorization behaviour.
 
 ## Acceptance criteria
-- [ ] Metrics reflect real container usage in the Docker E2E.
-- [ ] `/health` reports not-ready when DynamoDB or Docker is unreachable.
-- [ ] Metrics calls do not block lifecycle operations.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+- [ ] Docker E2E compares usage with real container statistics.
+- [ ] Slow metrics calls do not block lifecycle actions.
+- [ ] Record verification commands and results.
 
 ## Assignment
 Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).

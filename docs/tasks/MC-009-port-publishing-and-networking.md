@@ -7,7 +7,7 @@ owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
 approval_record: ""
-depends_on: []
+depends_on: [MC-007]
 files: []
 branch: ""
 base_commit: ""
@@ -24,7 +24,7 @@ next_action: "Human reviews and approves scope; coordinator records approval_rec
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
 # Publish ports and report instance addresses
 
@@ -32,6 +32,7 @@ updated: 2026-12-11
 Instances can expose ports and callers can discover how to reach them.
 
 ## Scope
+- Publish requested ports on loopback only for 0.1. Persist requested mappings separately from assigned host ports and compare intent on replay. See C01-05 and C01-06 in the [release plan](../release-0.1.md).
 - Port mappings on create with host-port allocation and conflict handling.
 - Address and port information on describe.
 - Docker network attachment kept behind the compute abstraction.
@@ -40,10 +41,13 @@ Instances can expose ports and callers can discover how to reach them.
 - VPC, subnet and security group primitives (MC-014).
 
 ## Dependencies and contracts
-No prerequisite cards.
+Requires MC-007 to be done for launch intent comparison.
 Keep Docker specifics inside the backend. State API compatibility.
 
 ## Acceptance criteria
+- [ ] No listener is published by default. Verify the actual loopback binding for fixed and automatically assigned ports.
+- [ ] A changed port request conflicts on token replay. An identical retry returns the existing allocation.
+- [ ] An occupied port leaves the original listener reachable.
 - [ ] A published port is reachable from the host in the Docker E2E.
 - [ ] Host-port conflicts return a conflict error and leave no orphan container.
 - [ ] Ports are released on delete.

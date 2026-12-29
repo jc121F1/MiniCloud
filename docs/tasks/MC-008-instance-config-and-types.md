@@ -7,7 +7,7 @@ owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
 approval_record: ""
-depends_on: [MC-007]
+depends_on: [MC-029]
 files: []
 branch: ""
 base_commit: ""
@@ -24,31 +24,28 @@ next_action: "Human reviews and approves scope; coordinator records approval_rec
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
-# Add instance configuration and instance types
+# Add tags and named instance types
 
 ## Objective
-Instances accept environment variables, a command override and tags, and are sized by named instance types.
+Add tags and named instance types after the [0.1 scope](../release-0.1.md) in MC-029.
 
 ## Scope
-- Environment variables, command override, labels and tags on create.
-- Instance type catalogue (for example `mini.small`) mapping to CPU and memory.
-- Validation limits and describe output for all new fields.
+- Map named types to the existing CPU and memory limits. Preserve raw sizing and define conflict rules.
+- Persist and expose tags and apply validated labels through the backend.
 
 ## Out of scope
 - Quotas (MC-012).
 - Secrets management.
 
 ## Dependencies and contracts
-Requires MC-007 to be done.
-State persistence and API compatibility; raw cpu and memory remain accepted or deprecated explicitly.
+Requires [MC-029](MC-029-launch-configuration.md) to be done. Preserve the existing API and authorization behaviour.
 
 ## Acceptance criteria
-- [ ] Docker containers receive the configured environment, command and labels.
-- [ ] Unknown instance types are rejected.
-- [ ] Persistence round-trip tests cover the new fields.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+- [ ] Unknown or conflicting types fail validation. Existing raw requests still work.
+- [ ] Round-trip tags and verify effective labels and resource limits on Docker.
+- [ ] Record verification commands and results.
 
 ## Assignment
 Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
