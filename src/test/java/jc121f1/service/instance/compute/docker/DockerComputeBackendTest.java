@@ -32,6 +32,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import jc121f1.services.instance.compute.ComputeOutcomeException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
@@ -112,6 +115,24 @@ public class DockerComputeBackendTest {
         Mockito.lenient().when(instance.id()).thenReturn(INSTANCE_ID);
         Mockito.lenient().when(instance.cpu()).thenReturn(CPU);
         Mockito.lenient().when(instance.memoryInBytes()).thenReturn((long) MEMORY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"running", "exited"})
+    void mismatchedReplacementIsNotTrustedOrModified(String state) {
+        Container replacement = createDockerContainer(INSTANCE_ID, CONTAINER_ID, state);
+        Mockito.when(replacement.getImageId()).thenReturn("sha256:" + "b".repeat(64));
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(replacement));
+        Instance row = Instance.builder().id(INSTANCE_ID).imageDigest("sha256:" + "a".repeat(64)).build();
+        var backend = newBackend();
+        Assertions.assertThatThrownBy(() -> backend.start(row)).isInstanceOf(ComputeOutcomeException.class);
+        Assertions.assertThat(backend.describeStatuses(List.of(row)))
+                .containsEntry(INSTANCE_ID, ComputeStatus.IMAGE_MISMATCH);
+        Assertions.assertThatThrownBy(() -> backend.stop(row)).isInstanceOf(ComputeOutcomeException.class);
+        Assertions.assertThatThrownBy(() -> backend.delete(row)).isInstanceOf(ComputeOutcomeException.class);
+        Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
+        Mockito.verify(dockerClient, Mockito.never()).stopContainerCmd(Mockito.anyString());
+        Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
     }
 
     @Test
@@ -721,6 +742,9 @@ public class DockerComputeBackendTest {
             Mockito.when(listContainersCmd.exec())
                     .thenReturn(List.of(container));
 
+            String pin = "sha256:" + "a".repeat(64);
+            Mockito.when(instance.imageDigest()).thenReturn(pin);
+            Mockito.when(container.getImageId()).thenReturn(pin);
             DockerComputeBackend backend = newBackend();
             Mockito.doReturn(true).when(inspectContainerState).getRunning();
 

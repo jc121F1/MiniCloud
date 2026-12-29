@@ -28,7 +28,6 @@ import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -168,6 +167,7 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                     DockerContainer.builder()
                             .instanceId(instance.id())
                             .id(response.getId())
+                            .imageId(pin)
                             .name(containerName)
                             .status(ComputeStatus.RUNNING).build()
             );
@@ -257,6 +257,7 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
             return CompletableFuture.completedFuture(null);
         }
 
+        verifyImage(instance, container);
         return CompletableFuture.runAsync(() -> {
             try {
                 dockerClient.removeContainerCmd(container.getId()).withForce(true).exec();
@@ -274,8 +275,9 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
         return instances.stream()
                 .collect(Collectors.toMap(Instance::id,
                         instance -> {
-                    DockerContainer container =  instanceToContainer.get(instance.id());
-                    if  (container == null) {
+                    DockerContainer container = instanceToContainer.computeIfPresent(instance.id(),
+                            (ignored, mapped) -> mapped.checkedFor(instance));
+                    if (container == null) {
                         return ComputeStatus.MISSING;
                     }
                     return container.getStatus();
@@ -304,16 +306,22 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
     }
 
     private String getContainerId(Instance instance) {
-        Optional<DockerContainer> container = Optional.ofNullable(instanceToContainer.get(instance.id()));
-        String containerId = container.map(DockerContainer::getId).orElse(null);
-
-        if (containerId == null) {
+        DockerContainer container = instanceToContainer.get(instance.id());
+        if (container == null) {
             throw new IllegalStateException(
                     "No Docker container exists for instance " + instance.id()
             );
         }
 
-        return containerId;
+        verifyImage(instance, container);
+        return container.getId();
+    }
+
+    private static void verifyImage(Instance instance, DockerContainer container) {
+        if (container.checkedFor(instance).getStatus() == ComputeStatus.IMAGE_MISMATCH) {
+            throw new ComputeOutcomeException("Docker image does not match instance pin",
+                    ComputeStatus.IMAGE_MISMATCH, null);
+        }
     }
 
     public DockerInventory inventory() {
@@ -348,6 +356,7 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                         instanceId,
                         DockerContainer.builder()
                                 .id(container.getId())
+                                .imageId(container.getImageId())
                                 .name(container.getNames()[0])
                                 .instanceId(instanceId)
                                 .status(ComputeStatus.fromDockerContainer(container))
@@ -396,15 +405,12 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
                 instanceToContainer.forEach((instanceId, original) -> {
                     if (original.getId().equals(containerId)) {
                         instanceToContainer.computeIfPresent(instanceId, (ignored, current) -> {
-                            if (!current.getId().equals(containerId) || revision.get() != observedRevision) {
+                            if (current.getStatus() == ComputeStatus.IMAGE_MISMATCH
+                                    || !current.getId().equals(containerId) || revision.get() != observedRevision) {
                                 return current;
                             }
-                            return finalObserved == ComputeStatus.MISSING ? null : DockerContainer.builder()
-                                    .id(current.getId())
-                                    .name(current.getName())
-                                    .instanceId(current.getInstanceId())
-                                    .status(finalObserved)
-                                    .build();
+                            return finalObserved == ComputeStatus.MISSING ? null
+                                    : current.toBuilder().status(finalObserved).build();
                         });
                     }
                 });
@@ -429,7 +435,8 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver {
 
     private void publishInstanceHealthEvent(DockerContainerEvent event) {
         instanceToContainer.values().stream()
-                .filter(container -> container.getId().equals(event.containerId()))
+                .filter(container -> container.getStatus() != ComputeStatus.IMAGE_MISMATCH
+                        && container.getId().equals(event.containerId()))
                 .findFirst()
                 .ifPresent(container -> eventBus.publish(new InstanceHealthEvent(
                         container.getInstanceId(),

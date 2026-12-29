@@ -610,7 +610,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                             case RUNNING -> InstanceState.RUNNING;
                             case STOPPED -> InstanceState.STOPPED;
                             case MISSING -> InstanceState.MISSING;
+                            case IMAGE_MISMATCH -> null;
                         };
+                        if (completionState == null) {
+                            return null;
+                        }
                     } else if (uncertainTransportFailure(cause)) {
                         // The SDK can wrap a lost create response. Recovery must first discover the labeled container.
                         return null;
@@ -775,6 +779,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileInstance(Instance instance, ComputeStatus status) {
+        if (status == ComputeStatus.IMAGE_MISMATCH) {
+            log.warn("Deferring recovery for instance {} because the Docker image differs from its pin", instance.id());
+            return CompletableFuture.completedFuture(null);
+        }
         return switch (instance.state()) {
             case RUNNING -> reconcileRunning(instance, status);
             case STOPPED -> reconcileStopped(instance, status);

@@ -5,7 +5,8 @@ import com.github.dockerjava.api.model.Container;
 public enum ComputeStatus {
     RUNNING,
     STOPPED,
-    MISSING;
+    MISSING,
+    IMAGE_MISMATCH;
 
     public static ComputeStatus fromDockerContainer(Container container) {
         return "running".equalsIgnoreCase(container.getState())

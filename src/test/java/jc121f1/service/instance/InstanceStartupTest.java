@@ -75,6 +75,20 @@ class InstanceStartupTest {
     }
 
     @Test
+    void startupDefersMismatchedImageWithoutAcceptingOrRecreatingIt() {
+        Instance starting = Instance.builder().id("i-1").state(InstanceState.STARTING).build();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(starting)));
+        Mockito.when(backend.describeStatuses(List.of(starting)))
+                .thenReturn(Map.of("i-1", ComputeStatus.IMAGE_MISMATCH));
+        try (service) {
+            service.initialize();
+            Mockito.verify(store).list();
+            Mockito.verify(backend).describeStatuses(List.of(starting));
+            Mockito.verifyNoMoreInteractions(store, backend);
+        }
+    }
+
+    @Test
     void restartRecoveryCompletesAnAlreadyRunningStartWithoutRecreatingItsContainer() {
         Instance starting = Instance.builder().id("i-1").name("example").accountId("a-1")
                 .state(InstanceState.STARTING).revision(3L).build();
