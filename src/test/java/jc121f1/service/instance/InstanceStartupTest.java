@@ -7,6 +7,7 @@ import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
 import jc121f1.services.instance.compute.PortAllocator;
+import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.EventAction;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
@@ -113,6 +114,41 @@ class InstanceStartupTest {
             Mockito.verify(store).list();
             Mockito.verify(backend).describeStatuses(List.of(starting));
             Mockito.verifyNoMoreInteractions(store, backend);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startupQuarantinesOnlyConfirmedPortDriftAndHealthCannotBypassVerification() {
+        DockerComputeBackend docker = Mockito.mock();
+        Instance running = Instance.builder().id("i-web").state(InstanceState.RUNNING)
+                .containerPort(80).assignedHostPort(50123).build();
+        Instance uncertain = running.toBuilder().id("i-unknown").assignedHostPort(50124).build();
+        Instance missing = running.toBuilder().state(InstanceState.MISSING).build();
+        var rows = List.of(uncertain, running);
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(rows));
+        Mockito.when(docker.describeStatuses(rows)).thenReturn(Map.of(
+                running.id(), ComputeStatus.RUNNING, uncertain.id(), ComputeStatus.RUNNING));
+        Mockito.when(docker.verifyPublication(uncertain)).thenReturn(
+                CompletableFuture.failedFuture(new TimeoutException()));
+        Mockito.when(docker.verifyPublication(running)).thenReturn(
+                CompletableFuture.failedFuture(new PortAllocator.PublicationMismatch()));
+        Mockito.when(store.update(running, missing)).thenReturn(CompletableFuture.completedFuture(missing));
+        Mockito.when(store.get(running.id())).thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(missing)));
+        Mockito.when(docker.verifyPublication(missing)).thenReturn(
+                CompletableFuture.failedFuture(new PortAllocator.PublicationMismatch()));
+        try (var recovering = new InstanceServiceImpl(Clock.systemUTC(), docker, events, store,
+                Mockito.mock(AuthorizationService.class))) {
+            recovering.initialize();
+            Mockito.verify(store).update(running, missing);
+            Mockito.verify(docker).verifyPublication(uncertain);
+            ArgumentCaptor<Consumer<InstanceHealthEvent>> handler = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(InstanceHealthEvent.class), handler.capture());
+            handler.getValue().accept(new InstanceHealthEvent(running.id(), EventAction.HEALTHY));
+            Mockito.verify(docker).verifyPublication(missing);
+            Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
+            Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+            Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
         }
     }
 

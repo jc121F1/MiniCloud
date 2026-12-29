@@ -787,11 +787,13 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 break;
             case HEALTHY:
                 instanceStore.get(event.instanceId())
-                        .thenAccept(optional -> optional.ifPresent(instance -> {
-                            if (!closed && instance.state() == InstanceState.MISSING) {
-                                setInstanceState(instance, InstanceState.RUNNING);
-                            }
-                        })).exceptionally(error -> {
+                        .thenCompose(optional -> optional.filter(row -> !closed && row.state() == InstanceState.MISSING)
+                                .map(row -> verifyRunningPublication(row).thenRun(() -> {
+                                    if (!closed) {
+                                        setInstanceState(row, InstanceState.RUNNING);
+                                    }
+                                })).orElseGet(() -> CompletableFuture.completedFuture(null)))
+                        .exceptionally(error -> {
                             log.warn("Unable to apply health event for instance {}", event.instanceId(), error);
                             return null;
                         });
@@ -864,9 +866,25 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         };
     }
 
+    private CompletableFuture<Void> verifyRunningPublication(Instance instance) {
+        if (instance.containerPort() != null && computeBackend instanceof DockerComputeBackend docker) {
+            return invokeBackend(() -> docker.verifyPublication(instance));
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
     private CompletableFuture<Void> reconcileRunning(Instance instance, ComputeStatus status) {
         if (status == ComputeStatus.RUNNING) {
-            return CompletableFuture.completedFuture(null);
+            return verifyRunningPublication(instance).exceptionally(failure -> {
+                requireRecoveryActive();
+                if (operationFailure(failure) instanceof PortAllocator.PublicationMismatch) {
+                    log.warn("Quarantining instance {} with mismatched published port", instance.id());
+                    setInstanceState(instance, InstanceState.MISSING);
+                } else {
+                    log.warn("Deferring publication check for instance {}", instance.id(), failure);
+                }
+                return null;
+            });
         }
         return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STARTING).build())
                 .thenCompose(reserved -> {
@@ -887,9 +905,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileToRunning(Instance instance, ComputeStatus status) {
-        if (status == ComputeStatus.RUNNING && instance.containerPort() != null
-                && computeBackend instanceof DockerComputeBackend docker) {
-            return docker.verifyPublication(instance);
+        if (status == ComputeStatus.RUNNING) {
+            return verifyRunningPublication(instance);
         }
         switch (status) {
             case MISSING -> {

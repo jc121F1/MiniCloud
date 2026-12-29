@@ -121,6 +121,17 @@ final class InstanceReconciler implements AutoCloseable {
         switch (intent) {
             case RUNNING, STARTING -> {
                 if (intent == RUNNING && status == ComputeStatus.RUNNING) {
+                    if (row.containerPort() != null) {
+                        try {
+                            await(() -> docker.verifyPublication(row));
+                        } catch (CompletionException failure) {
+                            if (!(failure.getCause() instanceof PortAllocator.PublicationMismatch)) {
+                                throw failure;
+                            }
+                            transition(row, MISSING);
+                            report(new InstanceRepairEvent(id, intent, status, MISSING, Action.QUARANTINE));
+                        }
+                    }
                     return;
                 }
                 reserved = intent == RUNNING ? transition(row, STARTING) : row;

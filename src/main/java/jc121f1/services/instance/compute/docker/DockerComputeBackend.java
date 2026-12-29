@@ -292,8 +292,11 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             if (matches) {
                 return CompletableFuture.completedFuture(null);
             }
-            if (!startedHere || !containerId.equals(getContainerId(instance))) {
-                throw new ComputeOutcomeException("Published port does not match allocation", null, null);
+            if (!containerId.equals(getContainerId(instance))) {
+                throw new ComputeOutcomeException("Container changed during publication check", null, null);
+            }
+            if (!startedHere) {
+                throw new PortAllocator.PublicationMismatch();
             }
             // Only undo a successful start issued by this operation, using the same immutable ID.
             requireOpen();

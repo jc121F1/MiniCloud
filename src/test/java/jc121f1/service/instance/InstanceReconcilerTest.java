@@ -110,6 +110,28 @@ class InstanceReconcilerTest {
     }
 
     @Test
+    void runningPortDriftQuarantinesOnlyAConfirmedMismatch() {
+        fixture(InstanceState.RUNNING, ComputeStatus.RUNNING);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.verifyPublication(current))
+                .thenReturn(CompletableFuture.completedFuture(null))
+                .thenReturn(CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new jc121f1.services.instance.compute.PortAllocator.PublicationMismatch()));
+        loop.runOnce();
+        loop.runOnce();
+        assertThat(current.revision()).isEqualTo(7L);
+        Mockito.verifyNoInteractions(events);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.MISSING);
+        assertThat(current.assignedHostPort()).isEqualTo(51234);
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, InstanceState.RUNNING, ComputeStatus.RUNNING,
+                InstanceState.MISSING, Action.QUARANTINE));
+        Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
     void interruptedPublishedStartNeedsALiveBindingBeforeCompletion() {
         fixture(InstanceState.STARTING, ComputeStatus.RUNNING);
         current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
