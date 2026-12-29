@@ -205,6 +205,28 @@ class DynamoDbInstanceStoreTest {
         );
     }
 
+    @Test
+    void automaticPortIsReservedAndReleasedWithTheInstance() {
+        Instance published = Instance.builder().id(INSTANCE_ID).name(INSTANCE_NAME)
+                .containerPort(8080).assignedHostPort(50888).build();
+        Mockito.when(dynamoDbAsyncClient.transactWriteItems(ArgumentMatchers.any(TransactWriteItemsRequest.class)))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        store.create(published).join();
+        store.delete(published).join();
+
+        var transactions = ArgumentCaptor.forClass(TransactWriteItemsRequest.class);
+        Mockito.verify(dynamoDbAsyncClient, Mockito.times(2)).transactWriteItems(transactions.capture());
+        var create = transactions.getAllValues().getFirst().transactItems();
+        var delete = transactions.getAllValues().getLast().transactItems();
+        Assertions.assertEquals(3, create.size());
+        Assertions.assertEquals(3, delete.size());
+        String portLock = "__unique_lock__#hostPort#50888";
+        Assertions.assertEquals(portLock, create.get(2).put().item().get("id").s());
+        Assertions.assertEquals("attribute_not_exists(#id)", create.get(2).put().conditionExpression());
+        Assertions.assertEquals(portLock, delete.get(2).delete().key().get("id").s());
+        Assertions.assertNotNull(delete.getFirst().delete().conditionExpression());
+    }
+
     @Nested
     class Create {
 
@@ -219,6 +241,7 @@ class DynamoDbInstanceStoreTest {
 
         @Test
         void createsInstanceAndNameLock() {
+            Mockito.when(instance.assignedHostPort()).thenReturn(null);
             Mockito.when(dynamoDbAsyncClient.transactWriteItems(
                     ArgumentMatchers.any(TransactWriteItemsRequest.class)
             )).thenReturn(
