@@ -19,13 +19,15 @@ public record CreateInstanceRequest(@NotBlank(message = "required") String name,
                                     @Positive(message = "must_be_positive") int cpu,
                                     @Positive(message = "must_be_positive") int memory,
                                     @Pattern(regexp = "[A-Za-z0-9_-]{1,64}", message = "invalid_format")
-                                    @JsonDeserialize(using = ClientTokenDeserializer.class)
-                                    String clientToken) {
+                                    @JsonDeserialize(using = StrictStringDeserializer.class)
+                                    String clientToken,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class)
+                                    String image) {
 
-    private static final String INVALID_CLIENT_TOKEN = "\u0000";
+    private static final String INVALID_STRING = "\u0000";
 
     /** Rejects non-string JSON tokens without coercing them into strings. */
-    public static final class ClientTokenDeserializer extends JsonDeserializer<String> {
+    public static final class StrictStringDeserializer extends JsonDeserializer<String> {
         @Override
         public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
             if (parser.hasToken(JsonToken.VALUE_STRING)) {
@@ -35,7 +37,7 @@ public record CreateInstanceRequest(@NotBlank(message = "required") String name,
                 return null;
             }
             parser.skipChildren();
-            return INVALID_CLIENT_TOKEN;
+            return INVALID_STRING;
         }
 
         @Override

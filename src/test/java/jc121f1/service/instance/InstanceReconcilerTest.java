@@ -84,6 +84,31 @@ class InstanceReconcilerTest {
         Mockito.verify(events).publish(new InstanceRepairEvent(ID, intent, status, result, action));
     }
 
+    @ParameterizedTest
+    @CsvSource({"STARTING,RUNNING", "RUNNING,STOPPED", "STOPPED,RUNNING", "DELETING,RUNNING"})
+    void quarantinesWrongBuildBeforeAnyRepair(InstanceState intent, ComputeStatus status) {
+        fixture(intent, status);
+        current = current.toBuilder().imageDigest("sha256:" + "a".repeat(64)).build();
+        Container replacement = Mockito.mock(Container.class);
+        Mockito.when(replacement.getLabels()).thenReturn(Map.of(DockerComputeBackend.INSTANCE_LABEL_KEY, ID));
+        Mockito.when(replacement.getNames()).thenReturn(new String[] {"/MiniCloud-" + ID});
+        Mockito.when(replacement.getId()).thenReturn("replacement");
+        Mockito.when(replacement.getState()).thenReturn(status == ComputeStatus.RUNNING ? "running" : "exited");
+        Mockito.when(replacement.getImageId()).thenReturn("sha256:" + "b".repeat(64));
+        DockerInventory inventory = DockerInventory.from(List.of(replacement));
+        assertThat(inventory.owned().get(ID).getImageId()).isEqualTo(replacement.getImageId());
+        Mockito.when(docker.inventory()).thenReturn(inventory);
+        loop.runOnce();
+        Mockito.verify(docker).inventory();
+        Mockito.verify(docker).refreshMapping(Mockito.eq(ID),
+                Mockito.argThat(container -> container.getStatus() == ComputeStatus.IMAGE_MISMATCH));
+        Mockito.verifyNoMoreInteractions(docker);
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, intent,
+                ComputeStatus.IMAGE_MISMATCH, null, Action.QUARANTINE));
+    }
+
     @Test
     void completesExplicitDeletionOnlyAfterDocker() {
         fixture(InstanceState.DELETING, ComputeStatus.RUNNING);

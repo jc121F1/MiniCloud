@@ -27,6 +27,26 @@ class InstanceOwnershipTest {
     }
 
     @Test
+    void imagePinSurvivesStorageAndOldRowsKeepHistoricalImage() {
+        TableSchema<Instance> schema = TableSchema.fromImmutableClass(Instance.class);
+        Instance instance = Instance.builder().id("i-123").image("app:v1").imageExplicit(true)
+                .imageDigest("sha256:" + "b".repeat(64)).build();
+        var row = new java.util.HashMap<>(schema.itemToMap(instance, true));
+        Instance restored = schema.mapToItem(row).toBuilder().state(InstanceState.RUNNING).build();
+        Assertions.assertThat(restored.imageDigest()).isEqualTo(instance.imageDigest());
+        Assertions.assertThat(restored.image()).isEqualTo("app:v1");
+        Assertions.assertThat(restored.imageExplicit()).isTrue();
+
+        row.remove("image");
+        row.remove("imageDigest");
+        row.remove("imageExplicit");
+        Instance legacy = schema.mapToItem(row);
+        Assertions.assertThat(legacy.image()).isEqualTo("jc121f1/alpine");
+        Assertions.assertThat(legacy.imageDigest()).isNull();
+        Assertions.assertThat(legacy.imageExplicit()).isNull();
+    }
+
+    @Test
     void clientJsonCannotSupplyOrReadOwner() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         Instance instance = mapper.readValue("""

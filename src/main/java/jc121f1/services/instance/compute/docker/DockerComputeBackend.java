@@ -4,6 +4,7 @@ import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.InspectContainerResponse;
+import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Event;
 import com.github.dockerjava.api.model.HostConfig;
@@ -13,15 +14,20 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jc121f1.model.instance.dao.DockerContainer;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.ImageResolver;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
 
+import jc121f1.common.validation.FieldViolation;
+import jc121f1.services.instance.exceptions.ValidationException;
+
 import javax.inject.Inject;
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -30,7 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-public class DockerComputeBackend implements ComputeBackend {
+public class DockerComputeBackend implements ComputeBackend, ImageResolver {
 
     @VisibleForTesting
     public static final String INSTANCE_LABEL_KEY = "minicloud.instance-id";
@@ -93,12 +99,58 @@ public class DockerComputeBackend implements ComputeBackend {
     }
 
     @Override
+    public String resolveImage(String reference) {
+        requireOpen();
+        try {
+            String id;
+            try {
+                id = dockerClient.inspectImageCmd(reference).exec().getId();
+            } catch (NotFoundException missing) {
+                pullImage(reference);
+                id = dockerClient.inspectImageCmd(reference).exec().getId();
+            }
+            if (id != null && id.matches("sha256:[0-9a-f]{64}")) {
+                return id;
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException | IOException failure) {
+            // Do not propagate Docker/registry diagnostics into the HTTP response.
+        }
+        throw new ValidationException("Image is unavailable", List.of(new FieldViolation("image", "unavailable")));
+    }
+
+    private void pullImage(String reference) throws IOException, InterruptedException {
+        // A missing tag in the daemon pull API fetches *all* tags. Account for registry ports too.
+        int separator = reference.indexOf('@');
+        if (separator < 0) {
+            separator = reference.lastIndexOf(':');
+        }
+        boolean tagged = separator > reference.lastIndexOf('/');
+        String repository = tagged ? reference.substring(0, separator) : reference;
+        String tag = tagged ? reference.substring(separator + 1) : "latest";
+        try (var callback = new PullImageResultCallback()) {
+            dockerClient.pullImageCmd(repository).withTag(tag).exec(callback);
+            if (!callback.awaitCompletion(60, TimeUnit.SECONDS)) {
+                throw new IOException("Image pull timed out");
+            }
+        }
+    }
+
+    @Override
     public CompletableFuture<Void> create(Instance instance) {
         requireOpen();
+        String pin = instance.imageDigest();
+        if (pin == null && (!Instance.LEGACY_IMAGE.equals(instance.image()) || instance.imageExplicit() != null)) {
+            throw new IllegalStateException("Missing image pin");
+        }
+        if (pin != null && !pin.matches("sha256:[0-9a-f]{64}")) {
+            throw new IllegalStateException("Invalid image pin");
+        }
         String containerName = "MiniCloud-" + instance.id();
         return CompletableFuture.runAsync(() -> {
             CreateContainerCmd createCommand = dockerClient
-                    .createContainerCmd("jc121f1/alpine")
+                    .createContainerCmd(pin == null ? Instance.LEGACY_IMAGE : pin)
                     .withHostConfig(
                             HostConfig.newHostConfig()
                                     .withCpuCount((long) instance.cpu())
@@ -115,6 +167,7 @@ public class DockerComputeBackend implements ComputeBackend {
                     DockerContainer.builder()
                             .instanceId(instance.id())
                             .id(response.getId())
+                            .imageId(pin)
                             .name(containerName)
                             .status(ComputeStatus.RUNNING).build()
             );
@@ -204,6 +257,7 @@ public class DockerComputeBackend implements ComputeBackend {
             return CompletableFuture.completedFuture(null);
         }
 
+        verifyImage(instance, container);
         return CompletableFuture.runAsync(() -> {
             try {
                 dockerClient.removeContainerCmd(container.getId()).withForce(true).exec();
@@ -221,8 +275,9 @@ public class DockerComputeBackend implements ComputeBackend {
         return instances.stream()
                 .collect(Collectors.toMap(Instance::id,
                         instance -> {
-                    DockerContainer container =  instanceToContainer.get(instance.id());
-                    if  (container == null) {
+                    DockerContainer container = instanceToContainer.computeIfPresent(instance.id(),
+                            (ignored, mapped) -> mapped.checkedFor(instance));
+                    if (container == null) {
                         return ComputeStatus.MISSING;
                     }
                     return container.getStatus();
@@ -251,16 +306,22 @@ public class DockerComputeBackend implements ComputeBackend {
     }
 
     private String getContainerId(Instance instance) {
-        Optional<DockerContainer> container = Optional.ofNullable(instanceToContainer.get(instance.id()));
-        String containerId = container.map(DockerContainer::getId).orElse(null);
-
-        if (containerId == null) {
+        DockerContainer container = instanceToContainer.get(instance.id());
+        if (container == null) {
             throw new IllegalStateException(
                     "No Docker container exists for instance " + instance.id()
             );
         }
 
-        return containerId;
+        verifyImage(instance, container);
+        return container.getId();
+    }
+
+    private static void verifyImage(Instance instance, DockerContainer container) {
+        if (container.checkedFor(instance).getStatus() == ComputeStatus.IMAGE_MISMATCH) {
+            throw new ComputeOutcomeException("Docker image does not match instance pin",
+                    ComputeStatus.IMAGE_MISMATCH, null);
+        }
     }
 
     public DockerInventory inventory() {
@@ -295,6 +356,8 @@ public class DockerComputeBackend implements ComputeBackend {
                         instanceId,
                         DockerContainer.builder()
                                 .id(container.getId())
+                                .imageId(container.getImageId())
+                                .awaitingPinCheck(true)
                                 .name(container.getNames()[0])
                                 .instanceId(instanceId)
                                 .status(ComputeStatus.fromDockerContainer(container))
@@ -343,15 +406,12 @@ public class DockerComputeBackend implements ComputeBackend {
                 instanceToContainer.forEach((instanceId, original) -> {
                     if (original.getId().equals(containerId)) {
                         instanceToContainer.computeIfPresent(instanceId, (ignored, current) -> {
-                            if (!current.getId().equals(containerId) || revision.get() != observedRevision) {
+                            if (current.getStatus() == ComputeStatus.IMAGE_MISMATCH
+                                    || !current.getId().equals(containerId) || revision.get() != observedRevision) {
                                 return current;
                             }
-                            return finalObserved == ComputeStatus.MISSING ? null : DockerContainer.builder()
-                                    .id(current.getId())
-                                    .name(current.getName())
-                                    .instanceId(current.getInstanceId())
-                                    .status(finalObserved)
-                                    .build();
+                            return finalObserved == ComputeStatus.MISSING ? null
+                                    : current.toBuilder().status(finalObserved).build();
                         });
                     }
                 });
@@ -376,7 +436,9 @@ public class DockerComputeBackend implements ComputeBackend {
 
     private void publishInstanceHealthEvent(DockerContainerEvent event) {
         instanceToContainer.values().stream()
-                .filter(container -> container.getId().equals(event.containerId()))
+                .filter(container -> !container.isAwaitingPinCheck()
+                        && container.getStatus() != ComputeStatus.IMAGE_MISMATCH
+                        && container.getId().equals(event.containerId()))
                 .findFirst()
                 .ifPresent(container -> eventBus.publish(new InstanceHealthEvent(
                         container.getInstanceId(),

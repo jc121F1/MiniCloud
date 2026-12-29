@@ -16,6 +16,7 @@ import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.ImageResolver;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
@@ -50,6 +51,7 @@ import java.util.function.Consumer;
 public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public static final Duration DEFAULT_STARTUP_DEADLINE = Duration.ofSeconds(120);
     public static final Duration DEFAULT_SHUTDOWN_DRAIN_DEADLINE = Duration.ofSeconds(5);
+    private final ImagePolicy images = ImagePolicy.configured();
     private final Clock clock;
     private final Duration startupDeadline;
     private final Duration shutdownDrainDeadline;
@@ -65,6 +67,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private final LifecycleActivity activity = new LifecycleActivity();
     private InstanceReconciler reconciler;
     private boolean initialized;
+    private volatile boolean startupInventoryChecked;
     private boolean subscribed;
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
@@ -326,7 +329,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private Instance matchClientTokenHolder(Instance holder, CreateInstanceRequest request) {
         if (!Objects.equals(holder.name(), request.name())
                 || holder.cpu() != request.cpu()
-                || holder.memory() != request.memory()) {
+                || holder.memory() != request.memory()
+                || !Objects.equals(Boolean.TRUE.equals(holder.imageExplicit()) ? holder.image() : null, request.image())) {
             throw new ConflictException("clientToken was already used with different parameters");
         }
         return holder.copyOf();
@@ -348,7 +352,19 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             CreateInstanceRequest request,
             String clientToken
     ) {
+        String image = images.select(request.image());
+        String digest = null;
+        if (computeBackend instanceof ImageResolver resolver) {
+            digest = Objects.requireNonNull(resolver.resolveImage(image), "Missing image digest");
+        } else if (request.image() != null || !Instance.LEGACY_IMAGE.equals(image)) {
+            throw new ValidationException("Backend does not support image selection");
+        }
+        requireOpen(); // A slow pull can outlive a shutdown.
         return Instance.builder()
+                .image(image)
+                // Missing marker identifies historical rows. False records an omitted image even if the default moves.
+                .imageExplicit(digest == null ? null : request.image() != null)
+                .imageDigest(digest)
                 .cpu(request.cpu())
                 .name(request.name())
                 .memory(request.memory())
@@ -595,7 +611,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                             case RUNNING -> InstanceState.RUNNING;
                             case STOPPED -> InstanceState.STOPPED;
                             case MISSING -> InstanceState.MISSING;
+                            case IMAGE_MISMATCH -> null;
                         };
+                        if (completionState == null) {
+                            return null;
+                        }
                     } else if (uncertainTransportFailure(cause)) {
                         // The SDK can wrap a lost create response. Recovery must first discover the labeled container.
                         return null;
@@ -679,7 +699,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void handleHealthEvent(InstanceHealthEvent event) {
-        if (closed) {
+        // Startup discovery knows labels before it can check the durable image pins.
+        if (closed || !startupInventoryChecked) {
             return;
         }
         switch (event.action()) {
@@ -743,10 +764,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireRecoveryActive();
         return instanceStore.list().thenCompose(instances -> {
             requireRecoveryActive();
-            if (instances.isEmpty()) {
-                return CompletableFuture.completedFuture(null);
-            }
-            Map<String, ComputeStatus> statuses = computeBackend.describeStatuses(instances);
+            Map<String, ComputeStatus> statuses = instances.isEmpty()
+                    ? Map.of() : computeBackend.describeStatuses(instances);
+            startupInventoryChecked = true;
             CompletableFuture<Void> recovery = CompletableFuture.completedFuture(null);
             for (Instance instance : instances) {
                 recovery = recovery.thenCompose(ignored -> {
@@ -760,6 +780,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileInstance(Instance instance, ComputeStatus status) {
+        if (status == ComputeStatus.IMAGE_MISMATCH) {
+            log.warn("Deferring recovery for instance {} because the Docker image differs from its pin", instance.id());
+            return CompletableFuture.completedFuture(null);
+        }
         return switch (instance.state()) {
             case RUNNING -> reconcileRunning(instance, status);
             case STOPPED -> reconcileStopped(instance, status);

@@ -106,8 +106,13 @@ final class InstanceReconciler implements AutoCloseable {
             }
             return;
         }
-        docker.refreshMapping(id, container);
+        DockerContainer checked = container == null ? null : container.checkedFor(row);
+        docker.refreshMapping(id, checked);
         requireOpen();
+        if (checked != null && checked.getStatus() == ComputeStatus.IMAGE_MISMATCH) {
+            report(new InstanceRepairEvent(id, row.state(), ComputeStatus.IMAGE_MISMATCH, null, Action.QUARANTINE));
+            return;
+        }
         InstanceState intent = row.state();
         Instance reserved;
         InstanceState result;
