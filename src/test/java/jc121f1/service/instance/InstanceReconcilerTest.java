@@ -126,6 +126,18 @@ class InstanceReconcilerTest {
     }
 
     @Test
+    void staleReservationPreventsBackendCommand() {
+        fixture(InstanceState.RUNNING, ComputeStatus.MISSING);
+        Mockito.doReturn(CompletableFuture.failedFuture(new IllegalStateException("stale revision")))
+                .when(store).update(Mockito.eq(current), Mockito.any());
+        loop.runOnce();
+        Mockito.verify(store).update(Mockito.eq(current), Mockito.any());
+        Mockito.verify(docker, Mockito.never()).create(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).start(Mockito.any());
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
     void retriesAfterOutagesAndLostCommandResponse() {
         fixture(InstanceState.RUNNING, ComputeStatus.STOPPED);
         Mockito.when(store.list()).thenThrow(new IllegalStateException())
@@ -142,6 +154,22 @@ class InstanceReconcilerTest {
         Mockito.verifyNoInteractions(events);
         loop.runOnce();
         assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DELETING", "STARTING", "STOPPED"})
+    void closeDuringMappingPreventsCommandsAndReservations(InstanceState intent) {
+        fixture(intent, ComputeStatus.RUNNING);
+        Mockito.doAnswer(call -> {
+            loop.close();
+            return null;
+        }).when(docker).refreshMapping(Mockito.eq(ID), Mockito.any());
+        loop.runOnce();
+        Mockito.verify(docker).refreshMapping(Mockito.eq(ID), Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(events);
     }
 
     @Test

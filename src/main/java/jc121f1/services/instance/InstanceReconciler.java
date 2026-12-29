@@ -15,6 +15,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -61,7 +62,7 @@ final class InstanceReconciler implements AutoCloseable {
         activity.beginPass();
         try {
             Set<String> ids = new LinkedHashSet<>();
-            await(store.list()).forEach(row -> ids.add(row.id()));
+            await(store::list).forEach(row -> ids.add(row.id()));
             DockerInventory inventory = docker.inventory();
             ids.addAll(inventory.owned().keySet());
             for (String id : ids) {
@@ -72,7 +73,7 @@ final class InstanceReconciler implements AutoCloseable {
                     continue;
                 }
                 try {
-                    Instance row = await(store.get(id, true)).orElse(null);
+                    Instance row = await(() -> store.get(id, true)).orElse(null);
                     if (activity.claim(id)) {
                         try {
                             repair(id, row, inventory.owned().get(id));
@@ -96,6 +97,7 @@ final class InstanceReconciler implements AutoCloseable {
     }
 
     private void repair(String id, Instance row, DockerContainer container) {
+        requireOpen();
         ComputeStatus status = container == null ? ComputeStatus.MISSING : container.getStatus();
         if (row == null) {
             docker.refreshMapping(id, null);
@@ -105,44 +107,42 @@ final class InstanceReconciler implements AutoCloseable {
             return;
         }
         docker.refreshMapping(id, container);
+        requireOpen();
         InstanceState intent = row.state();
+        Instance reserved;
         InstanceState result;
         Action action = Action.COMPLETE;
         switch (intent) {
             case RUNNING, STARTING -> {
-                if (intent == RUNNING) {
-                    if (status == ComputeStatus.RUNNING) {
-                        return;
-                    }
-                    row = transition(row, STARTING);
+                if (intent == RUNNING && status == ComputeStatus.RUNNING) {
+                    return;
                 }
+                reserved = intent == RUNNING ? transition(row, STARTING) : row;
                 if (status == ComputeStatus.MISSING) {
-                    await(docker.create(row));
+                    await(() -> docker.create(reserved));
                     action = Action.RECREATE;
                 } else if (status == ComputeStatus.STOPPED) {
                     action = Action.START;
                 }
                 if (status != ComputeStatus.RUNNING) {
-                    await(docker.start(row));
+                    await(() -> docker.start(reserved));
                 }
                 result = RUNNING;
             }
             case STOPPED, STOPPING -> {
-                if (intent == STOPPED) {
-                    if (status == ComputeStatus.STOPPED) {
-                        return;
-                    }
-                    row = transition(row, STOPPING);
+                if (intent == STOPPED && status == ComputeStatus.STOPPED) {
+                    return;
                 }
+                reserved = intent == STOPPED ? transition(row, STOPPING) : row;
                 if (status == ComputeStatus.RUNNING) {
-                    await(docker.stop(row));
+                    await(() -> docker.stop(reserved));
                     action = Action.STOP;
                 }
                 result = status == ComputeStatus.MISSING ? MISSING : STOPPED;
             }
             case DELETING -> {
-                await(docker.delete(row));
-                await(store.delete(row));
+                await(() -> docker.delete(row));
+                await(() -> store.delete(row));
                 report(new InstanceRepairEvent(id, intent, status, null, Action.DELETE));
                 return;
             }
@@ -150,12 +150,12 @@ final class InstanceReconciler implements AutoCloseable {
                 return;
             } // MISSING may reflect health, not a request to restart.
         }
-        transition(row, result);
+        transition(reserved, result);
         report(new InstanceRepairEvent(id, intent, status, result, action));
     }
 
     private Instance transition(Instance row, InstanceState state) {
-        return await(store.update(row, row.toBuilder().state(state).build()));
+        return await(() -> store.update(row, row.toBuilder().state(state).build()));
     }
 
     private void report(InstanceRepairEvent event) {
@@ -163,12 +163,17 @@ final class InstanceReconciler implements AutoCloseable {
         events.publish(event);
     }
 
-    private <T> T await(CompletableFuture<T> future) {
+    private void requireOpen() {
+        if (closed) {
+            throw new IllegalStateException("Reconciler closed");
+        }
+    }
+
+    private <T> T await(Supplier<CompletableFuture<T>> operation) {
         try {
-            T result = future.get();
-            if (closed) {
-                throw new IllegalStateException("Reconciler closed");
-            }
+            requireOpen();
+            T result = operation.get().get();
+            requireOpen();
             return result;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
