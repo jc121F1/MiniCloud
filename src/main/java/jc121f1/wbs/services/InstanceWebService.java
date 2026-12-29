@@ -41,9 +41,15 @@ public class InstanceWebService extends WebService {
         MiniCloudExceptionMapper exceptionMapper = component.exceptionMapper();
         return WebServiceBootstrap.create(new WebServiceBootstrap.Options(
                 "OpenAPI", true, exceptionMapper, component.jmDNSManager(), disableJmDNS, HOSTNAME, PORT), config -> {
-            config.routes.beforeMatched(authenticateHandler);
+            PlatformHealth health = new PlatformHealth(component);
+            config.routes.beforeMatched(context -> {
+                if (!PlatformHealth.localProbe(context)) {
+                    authenticateHandler.handle(context);
+                }
+            });
             config.routes.apiBuilder(() -> {
                 get(rootHandler);
+                get("health", health::handle, PlatformHealth.Probe.LOCAL);
 
                 path("v1/instances", () -> {
                     get(handlers::listV1);
