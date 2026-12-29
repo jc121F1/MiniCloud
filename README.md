@@ -89,7 +89,24 @@ delete()
 
 This is deliberately abstracted behind `ComputeBackend`, making alternative compute implementations possible in the future.
 
-The current Docker implementation uses the `jc121f1/alpine` image and tracks the relationship between MiniCloud instances and their Docker containers.
+### Choose an approved application image
+
+The default image is `jc121f1/alpine`. To offer two additional images, pass the following JVM options before `-jar`. Replace the example tags with images you control.
+
+```text
+-Dminicloud.instance.allowed-images=jc121f1/alpine,example/red:v1,example/blue:v1
+-Dminicloud.instance.default-image=jc121f1/alpine
+```
+
+The default must be in the list. Omit `image` to use it. For an authenticated `POST /v1/instances`, send a body like this one.
+
+```json
+{"name":"demo","cpu":1,"memory":128,"image":"example/red:v1","clientToken":"demo-01"}
+```
+
+Read `image` and `imageDigest` with `GET /v1/instances/{instanceId}`. The digest is the local Docker image ID. Keep that image cached for recovery. Old records retain their historical default and may have a null digest. An identical retry returns the existing instance even if the tag moved. Changing the image with the same token returns HTTP 409.
+
+MiniCloud tries an anonymous pull for an approved reference missing from the host. A disallowed reference returns HTTP 400 with field code `not_allowed`. A failed pull returns HTTP 400 with `unavailable`. Neither reserves an instance.
 
 ### REST API
 
