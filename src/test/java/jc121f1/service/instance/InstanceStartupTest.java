@@ -132,6 +132,34 @@ class InstanceStartupTest {
     }
 
     @Test
+    void deadlineBoundsStoreScanBlockingBeforeItReturnsAFuture() throws Exception {
+        CountDownLatch scanning = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch returned = new CountDownLatch(1);
+        Instance pending = Instance.builder().id("i-1").state(InstanceState.STARTING).build();
+        Mockito.when(store.list()).thenAnswer(call -> {
+            scanning.countDown();
+            release.await();
+            returned.countDown();
+            return CompletableFuture.completedFuture(List.of(pending));
+        });
+        InstanceServiceImpl bounded = new InstanceServiceImpl(Clock.systemUTC(), backend, events, store,
+                Mockito.mock(AuthorizationService.class), Duration.ofMillis(500));
+        CompletableFuture<Void> startup = CompletableFuture.runAsync(bounded::initialize);
+        try {
+            Assertions.assertThat(scanning.await(2, TimeUnit.SECONDS)).isTrue();
+            Assertions.assertThatThrownBy(() -> startup.get(3, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasRootCauseInstanceOf(TimeoutException.class);
+            Mockito.verify(events).unsubscribe(Mockito.eq(InstanceHealthEvent.class), Mockito.any());
+        } finally {
+            release.countDown();
+        }
+        Assertions.assertThat(returned.await(2, TimeUnit.SECONDS)).isTrue();
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    @Test
     void recoveredCreateCompletingAfterDeadlineDoesNotStartTheContainer() {
         Instance starting = Instance.builder().id("i-1").state(InstanceState.STARTING).build();
         CompletableFuture<Void> create = new CompletableFuture<>();
