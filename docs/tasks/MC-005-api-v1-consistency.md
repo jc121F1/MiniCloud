@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-005
-status: in_progress
+status: review
 priority: P0
 owner: coordinator
 assigned_to: api
@@ -12,15 +12,15 @@ files: [src/main/java/jc121f1/wbs/handlers/instance/**, src/main/java/jc121f1/wb
 branch: codex/mc005-v1
 base_commit: 6b95837216640d1de04537c135e7d5d4d69a17dc
 worktree: /tmp/mc005
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
-verification_record: ""
+handoff_commit: 2acc5960bbb759332d2e3270e61baaa938a2f355
+handoff_record: "2026-12-29 Worker returned exclusive source and tests. Scoped diff check passed. Coordinator verified the integrated revision."
+integration_commit: 1d16520f6e73625490c23ce367543a3cf13c3dcf
+verification_record: "2026-12-29 36 focused tests and 558 full build tests passed. Packaged Main verified create, token replay, ID lookup, account isolation, pagination, validation and cleanup."
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Add compatible v1 instance routes and validation coverage. Preserve legacy routes and #69. Coordinator owns README updates. Lab receipt review_rejected remains independent and needs owner reconciliation."
+next_action: "Review the v1 slice. Owner to reconcile the independent Lab receipt for #69."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -47,18 +47,18 @@ No prerequisite cards.
 State HTTP compatibility impact and any generated client changes. Preserve the validation boundary response contracts from recent commits.
 
 ## Acceptance criteria
-- [ ] Old routes either still work with a deprecation note or the break is explicitly approved.
-- [ ] Repeating `create` with the same token creates one instance.
-- [ ] README route table and examples updated; handler and service tests pass.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+- [x] Old routes either still work with a deprecation note or the break is explicitly approved.
+- [x] Shipped in #69. Repeating `create` with the same token creates one instance.
+- [x] README route table and examples updated; handler and service tests pass.
+- [x] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
 2026-12-29 Cloud coordinator assigned api. Add compatible v1 instance routes and validation coverage. Preserve legacy routes and #69. Coordinator owns README updates. Lab receipt review_rejected remains independent and needs owner reconciliation.
 
 Proposed from the prioritised feature list on 2026-12-11. See [the agent workflow](../AGENT_WORKFLOW.md).
 
-### Slice: idempotent instance create (Automation Lab, 2026-12-19)
-Automation Lab owns only the idempotency-token part of this card ("Idempotency token support on `create`" and the acceptance criterion "Repeating `create` with the same token creates one instance"). Routes, error shape, pagination and the README remain with the coordinator and are not part of the slice.
+### Historical slice: idempotent instance create (Automation Lab, 2026-12-19)
+Automation Lab was assigned only the idempotency-token part of this card ("Idempotency token support on `create`" and the acceptance criterion "Repeating `create` with the same token creates one instance"). Routes, error shape, pagination and the README were outside that slice.
 
 - Worker: Automation Lab, through objective branches `lab/objective-*` and pull requests into them. The lab works on GitHub, so it has no local worktree; `branch`, `base_commit` and `worktree` are recorded when the objective branch is created from the setup merge commit.
 - Exclusive edit paths: the historical MC-005 file list at b2e0fe2. Lab-owned and off limits to the candidate: `lab/**`, `.github/**`, `src/test/java/jc121f1/lab/**`, Gradle build files, wrapper and `config/**`.
@@ -82,7 +82,13 @@ Compatibility: additive optional request field, no route change, no change to th
 None.
 
 ## Handoff
-Pending.
+2026-12-29 Worker commit `2acc5960bbb759332d2e3270e61baaa938a2f355`, locally integrated through `1d16520f6e73625490c23ce367543a3cf13c3dcf`.
+
+The v1 collection supports POST and GET, with GET by ID on the item route. All three operations reuse the existing authorization service. Page size is bounded after account and policy filtering. Pagination still reads the full authorized result before sorting. Legacy routes remain supported. OpenAPI gained three operations and a five-field response model. Existing paths and schemas remain unchanged. README examples use bearer authentication.
+
+Remaining work includes broader API consistency and strict ID-only lifecycle operations. The legacy mutation service accepts a name fallback, so this slice does not expose those mutations as ID-only v1 routes.
+
+The idempotent create implementation shipped separately in #69. Its independent Lab receipt remains `review_rejected`. The owner must reconcile the receipt and objective separately. No Lab objective, grant or evaluator was changed.
 
 ## Integration and acceptance
-Pending.
+2026-12-29 36 focused tests and 558 full build tests passed. Packaged Main verified create, token replay, ID lookup, account isolation, pagination, validation and cleanup. Verification used Corretto 25 and the repository wrapper with Docker and in-memory DynamoDB Local enabled for the full build. The board checker still reports the pre-existing MC-001 branch and Windows path on Linux. Human acceptance and worktree closeout remain pending.
