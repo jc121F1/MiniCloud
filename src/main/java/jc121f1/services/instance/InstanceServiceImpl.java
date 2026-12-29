@@ -26,6 +26,7 @@ import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.store.InstanceStore;
 import lombok.extern.slf4j.Slf4j;
 
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
@@ -548,10 +549,6 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                     while (cause instanceof CompletionException && cause.getCause() != null) {
                         cause = cause.getCause();
                     }
-                    if (cause instanceof CancellationException || cause instanceof TimeoutException) {
-                        // The command can still take effect. Only an observation can resolve this intent.
-                        return null;
-                    }
                     if (cause instanceof ComputeOutcomeException outcome) {
                         if (outcome.observedStatus() == null) {
                             return null;
@@ -561,6 +558,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                             case STOPPED -> InstanceState.STOPPED;
                             case MISSING -> InstanceState.MISSING;
                         };
+                    } else if (uncertainTransportFailure(cause)) {
+                        // The SDK can wrap a lost create response. Recovery must first discover the labeled container.
+                        return null;
                     } else {
                         completionState = InstanceState.MISSING;
                     }
@@ -572,6 +572,15 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             }
             return null;
         });
+    }
+
+    private static boolean uncertainTransportFailure(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof IOException || cause instanceof TimeoutException || cause instanceof CancellationException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void requireOpen() {

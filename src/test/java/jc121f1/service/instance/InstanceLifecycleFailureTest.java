@@ -3,6 +3,7 @@ package jc121f1.service.instance;
 import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.mockito.ArgumentCaptor;
 
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -92,6 +94,21 @@ class InstanceLifecycleFailureTest {
         service.start(caller, startRequest());
 
         Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void wrappedCreateTransportTimeoutLeavesStartingForDiscovery() {
+        Mockito.when(store.create(Mockito.any())).thenAnswer(call ->
+                CompletableFuture.completedFuture(call.getArgument(0)));
+        Mockito.when(backend.create(Mockito.any())).thenReturn(CompletableFuture.failedFuture(
+                new IllegalStateException("Docker transport failed", new SocketTimeoutException("response lost"))));
+
+        Instance created = service.create(caller, CreateInstanceRequest.builder().name("example").cpu(1).memory(8).build());
+
+        Assertions.assertThat(created.state()).isEqualTo(InstanceState.STARTING);
+        Mockito.verify(store).create(created);
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verify(backend, Mockito.never()).start(Mockito.any());
     }
 
     @Test
