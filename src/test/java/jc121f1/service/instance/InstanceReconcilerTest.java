@@ -110,6 +110,33 @@ class InstanceReconcilerTest {
     }
 
     @Test
+    void interruptedPublishedStartNeedsALiveBindingBeforeCompletion() {
+        fixture(InstanceState.STARTING, ComputeStatus.RUNNING);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.verifyPublication(current))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("unverified")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.STARTING);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+        Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
+    void confirmedRollbackDuringRepairPreservesTheStoppedAllocation() {
+        fixture(InstanceState.STARTING, ComputeStatus.STOPPED);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.start(current)).thenReturn(CompletableFuture.failedFuture(
+                new jc121f1.services.instance.compute.PortAllocator.BindConflict()));
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.STOPPED);
+        assertThat(current.assignedHostPort()).isEqualTo(51234);
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
     void completesExplicitDeletionOnlyAfterDocker() {
         fixture(InstanceState.DELETING, ComputeStatus.RUNNING);
         Mockito.when(store.delete(current)).thenReturn(CompletableFuture.completedFuture(null));

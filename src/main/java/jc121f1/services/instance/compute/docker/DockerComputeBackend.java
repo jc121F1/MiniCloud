@@ -247,7 +247,7 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             return status;
         }).thenCompose(status -> {
             if (status == ComputeStatus.RUNNING) {
-                return CompletableFuture.completedFuture(null);
+                return verifyPublication(instance, containerId, false);
             }
             if (status != ComputeStatus.STOPPED) {
                 throw new ComputeOutcomeException("Cannot start published container", status, null);
@@ -261,8 +261,65 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             } catch (ConflictException busy) {
                 throw new PortAllocator.BindConflict();
             }
-            return startContainer(containerId);
+            AtomicBoolean startedHere = new AtomicBoolean();
+            return commandAwaitingEvent(containerId, EventAction.START, ComputeStatus.RUNNING, () -> {
+                dockerClient.startContainerCmd(containerId).exec();
+                startedHere.set(true);
+            }).thenCompose(ignored -> verifyPublication(instance, containerId, startedHere.get()));
         });
+    }
+
+    /** Recovery must verify a running workload without issuing another start or stopping it. */
+    public CompletableFuture<Void> verifyPublication(Instance instance) {
+        requireOpen();
+        return verifyPublication(instance, getContainerId(instance), false);
+    }
+
+    private CompletableFuture<Void> verifyPublication(Instance instance, String containerId, boolean startedHere) {
+        return CompletableFuture.supplyAsync(() -> {
+            requireOpen();
+            InspectContainerResponse inspection = dockerClient.inspectContainerCmd(containerId).exec();
+            if (!Boolean.TRUE.equals(inspection.getState().getRunning()) || inspection.getNetworkSettings() == null) {
+                throw new IllegalStateException("Cannot confirm live network settings");
+            }
+            return matchesPublication(instance, inspection.getNetworkSettings().getPorts());
+        }, computeExecutor).handle((matches, failure) -> {
+            if (failure != null) {
+                throw new ComputeOutcomeException("Cannot verify published port", null, failure);
+            }
+            return matches;
+        }).thenCompose(matches -> {
+            if (matches) {
+                return CompletableFuture.completedFuture(null);
+            }
+            if (!startedHere || !containerId.equals(getContainerId(instance))) {
+                throw new ComputeOutcomeException("Published port does not match allocation", null, null);
+            }
+            // Only undo a successful start issued by this operation, using the same immutable ID.
+            requireOpen();
+            return commandAwaitingEvent(containerId, EventAction.DIE, ComputeStatus.STOPPED,
+                    () -> dockerClient.stopContainerCmd(containerId).exec()).handle((ignored, failure) -> {
+                        if (failure != null) {
+                            throw new ComputeOutcomeException("Cannot confirm rollback of published start", null, failure);
+                        }
+                        throw new PortAllocator.BindConflict();
+                    });
+        });
+    }
+
+    private static boolean matchesPublication(Instance instance, Ports ports) {
+        if (ports == null || ports.getBindings() == null || instance.assignedHostPort() == null) {
+            return false;
+        }
+        // Docker may include additional exposed but unpublished image ports with null bindings.
+        var active = ports.getBindings().entrySet().stream()
+                .filter(entry -> entry.getValue() != null && entry.getValue().length > 0).toList();
+        if (active.size() != 1 || !ExposedPort.tcp(instance.containerPort()).equals(active.getFirst().getKey())) {
+            return false;
+        }
+        Ports.Binding[] bindings = active.getFirst().getValue();
+        return bindings.length == 1 && bindings[0] != null && "127.0.0.1".equals(bindings[0].getHostIp())
+                && instance.assignedHostPort().toString().equals(bindings[0].getHostPortSpec());
     }
 
     private CompletableFuture<Void> startContainer(String containerId) {

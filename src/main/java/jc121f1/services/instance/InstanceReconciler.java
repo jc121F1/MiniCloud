@@ -4,6 +4,7 @@ import jc121f1.model.instance.ComputeStatus;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.dao.DockerContainer;
 import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.DockerInventory;
 import jc121f1.services.instance.events.EventBus;
@@ -130,7 +131,16 @@ final class InstanceReconciler implements AutoCloseable {
                     action = Action.START;
                 }
                 if (status != ComputeStatus.RUNNING) {
-                    await(() -> docker.start(reserved));
+                    try {
+                        await(() -> docker.start(reserved));
+                    } catch (CompletionException failure) {
+                        if (failure.getCause() instanceof PortAllocator.BindConflict) {
+                            transition(reserved, STOPPED);
+                        }
+                        throw failure;
+                    }
+                } else if (reserved.containerPort() != null) {
+                    await(() -> docker.verifyPublication(reserved));
                 }
                 result = RUNNING;
             }

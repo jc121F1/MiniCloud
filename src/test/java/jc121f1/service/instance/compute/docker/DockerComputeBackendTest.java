@@ -5,6 +5,9 @@ import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.InfoCmd;
 import com.github.dockerjava.api.exception.InternalServerErrorException;
 import com.github.dockerjava.api.model.Info;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.NetworkSettings;
+import com.github.dockerjava.api.model.Ports;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.command.InspectImageCmd;
 import com.github.dockerjava.api.command.InspectImageResponse;
@@ -159,14 +162,90 @@ public class DockerComputeBackendTest {
             Instance row = Instance.builder().id(INSTANCE_ID).containerPort(80)
                     .assignedHostPort(listener.getLocalPort()).build();
             if (running) {
+                network(new Ports(ExposedPort.tcp(80), Ports.Binding.bindIpAndPort("127.0.0.1", row.assignedHostPort())));
                 Assertions.assertThat(backend.start(row).join()).isNull();
             } else {
                 Assertions.assertThatThrownBy(() -> backend.start(row).join())
                         .hasRootCauseInstanceOf(PortAllocator.BindConflict.class);
             }
-            Mockito.verify(dockerClient).inspectContainerCmd(CONTAINER_ID);
+            Mockito.verify(dockerClient, Mockito.times(running ? 2 : 1)).inspectContainerCmd(CONTAINER_ID);
             Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
             Mockito.verify(eventListener, Mockito.never()).waitFor(CONTAINER_ID, EventAction.START);
+        }
+    }
+
+    private void network(Ports ports) {
+        NetworkSettings settings = Mockito.mock(NetworkSettings.class);
+        Mockito.when(inspectContainerResponse.getNetworkSettings()).thenReturn(settings);
+        Mockito.when(settings.getPorts()).thenReturn(ports);
+    }
+
+    @Test
+    void existingRunningContainerWithIncorrectBindingIsNeverStoppedOrAccepted() throws Exception {
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "running");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(true).when(inspectContainerState).getRunning();
+        var row = Instance.builder().id(INSTANCE_ID).containerPort(80).assignedHostPort(51234).build();
+        var expected = Ports.Binding.bindIpAndPort("127.0.0.1", 51234);
+        try (var backend = newBackend()) {
+            for (Ports ports : List.of(new Ports(), new Ports(ExposedPort.udp(80), expected),
+                    new Ports(ExposedPort.tcp(81), expected),
+                    new Ports(ExposedPort.tcp(80), Ports.Binding.bindIpAndPort("0.0.0.0", 51234)),
+                    new Ports(ExposedPort.tcp(80), Ports.Binding.bindIpAndPort("127.0.0.1", 51235)))) {
+                network(ports);
+                Assertions.assertThatThrownBy(() -> backend.start(row).join())
+                        .hasRootCauseInstanceOf(ComputeOutcomeException.class);
+                Assertions.assertThatThrownBy(() -> backend.verifyPublication(row).join())
+                        .hasRootCauseInstanceOf(ComputeOutcomeException.class);
+            }
+            Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
+            Mockito.verify(dockerClient, Mockito.never()).stopContainerCmd(Mockito.anyString());
+            Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
+        }
+    }
+
+    @Test
+    void retryAfterLateBindRejectionStopsOnlyOurStartWhenTheLiveMappingIsMissing() throws Exception {
+        int port;
+        try (var probe = new java.net.ServerSocket()) {
+            probe.bind(new java.net.InetSocketAddress("127.0.0.1", 0));
+            port = probe.getLocalPort();
+        }
+        var row = Instance.builder().id(INSTANCE_ID).containerPort(80).assignedHostPort(port).build();
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "exited");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        var running = new java.util.concurrent.atomic.AtomicBoolean();
+        Mockito.doAnswer(call -> running.get()).when(inspectContainerState).getRunning();
+        var timeout = new CompletableFuture<Event>();
+        var signal = CompletableFuture.completedFuture(Mockito.mock(Event.class));
+        Mockito.when(eventListener.waitFor(CONTAINER_ID, EventAction.START)).thenReturn(timeout).thenReturn(signal);
+        Mockito.when(eventListener.waitFor(CONTAINER_ID, EventAction.DIE)).thenReturn(signal);
+        Mockito.when(dockerClient.startContainerCmd(CONTAINER_ID)).thenReturn(startContainerCmd);
+        Mockito.when(dockerClient.stopContainerCmd(CONTAINER_ID)).thenReturn(stopContainerCmd);
+        Mockito.doAnswer(call -> {
+            timeout.completeExceptionally(new java.util.concurrent.TimeoutException());
+            throw new InternalServerErrorException("bind: address already in use");
+        }).doAnswer(call -> {
+            running.set(true);
+            return null;
+        }).when(startContainerCmd).exec();
+        Mockito.doAnswer(call -> {
+            running.set(false);
+            return null;
+        }).when(stopContainerCmd).exec();
+        network(new Ports());
+        try (var backend = newBackend()) {
+            Assertions.assertThatThrownBy(() -> backend.start(row).join())
+                    .hasRootCauseInstanceOf(PortAllocator.BindConflict.class);
+            Mockito.verifyNoInteractions(stopContainerCmd);
+            Assertions.assertThatThrownBy(() -> backend.start(row).join())
+                    .hasRootCauseInstanceOf(PortAllocator.BindConflict.class);
+            Mockito.verify(stopContainerCmd).exec();
+            Assertions.assertThat(running.get()).isFalse();
+            network(new Ports(ExposedPort.tcp(80), Ports.Binding.bindIpAndPort("127.0.0.1", port)));
+            backend.start(row).join();
+            Assertions.assertThat(running.get()).isTrue();
+            Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
         }
     }
 

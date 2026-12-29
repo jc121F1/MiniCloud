@@ -453,7 +453,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 }
                 CompletableFuture<Void> result = failure == null ? CompletableFuture.completedFuture(null)
                         : CompletableFuture.failedFuture(failure);
-                return observeOperation(instance, result, InstanceState.RUNNING, false);
+                return observeOperation(instance, result, InstanceState.RUNNING, false).thenRun(() -> {
+                    if (failure != null) {
+                        throw new IllegalStateException("Published start was not confirmed", failure);
+                    }
+                });
             }).thenCompose(result -> result)).join();
         } catch (CompletionException error) {
             throw operationFailure(error);
@@ -883,6 +887,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileToRunning(Instance instance, ComputeStatus status) {
+        if (status == ComputeStatus.RUNNING && instance.containerPort() != null
+                && computeBackend instanceof DockerComputeBackend docker) {
+            return docker.verifyPublication(instance);
+        }
         switch (status) {
             case MISSING -> {
                 return createInstance(instance)

@@ -148,6 +148,16 @@ class InstanceIdempotentCreateTest {
     }
 
     @Test
+    void uncertainPublicationIsNotAcknowledgedOrDeleted() {
+        var launch = request("app", 1, 64, "retry").toBuilder().containerPort(80).hostPort(5050).build();
+        backend.unverified = true;
+        Assertions.assertThatThrownBy(() -> service.create(ALICE, launch))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Published start was not confirmed");
+        Assertions.assertThat(store.list().join()).extracting(Instance::state).containsExactly(InstanceState.STARTING);
+        Assertions.assertThat(backend.deleted).isNull();
+    }
+
+    @Test
     void invalidPortsNeverResolveAnImage() {
         var base = request("app", 1, 64, null);
         for (var invalid : List.of(base.toBuilder().hostPort(5000).build(),
@@ -461,6 +471,7 @@ class InstanceIdempotentCreateTest {
     private static final class CountingComputeBackend implements ComputeBackend, ImageResolver, PortAllocator {
         private final AtomicInteger allocations = new AtomicInteger();
         private boolean bindConflict;
+        private boolean unverified;
         private Instance deleted;
         private final AtomicInteger creates = new AtomicInteger();
         private final AtomicInteger starts = new AtomicInteger();
@@ -495,6 +506,10 @@ class InstanceIdempotentCreateTest {
         @Override
         public CompletableFuture<Void> start(Instance instance) {
             starts.incrementAndGet();
+            if (unverified) {
+                return CompletableFuture.failedFuture(new jc121f1.services.instance.compute.ComputeOutcomeException(
+                        "Cannot verify published port", null, null));
+            }
             if (bindConflict) {
                 return CompletableFuture.failedFuture(new PortAllocator.BindConflict());
             }
