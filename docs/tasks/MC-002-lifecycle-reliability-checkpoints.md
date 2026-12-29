@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-002
-status: approved
+status: in_progress
 priority: P0
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch)."
+owner: coordinator
+assigned_to: recovery
+ecosystem: Codex
+approval_record: "2026-12-11 Human approved the written objective, scope and acceptance criteria in chat (P0 batch). 2026-12-29 Jack approved the recovery and API groundwork wave in chat."
 depends_on: []
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [src/main/java/jc121f1/services/instance/**, src/test/java/jc121f1/service/instance/**, src/test/java/jc121f1/service/compute/**, docs/instance-lifecycle.md]
+branch: codex/mc002-recovery
+base_commit: 6b95837216640d1de04537c135e7d5d4d69a17dc
+worktree: /tmp/mc002
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Coordinator selects worker and fills assignment fields before in_progress."
+next_action: "Verify existing checkpoints and repair proven event loss, uncertain completion or shutdown gaps. No periodic reconciliation."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-29
 ---
 # Implement lifecycle reliability checkpoints
 
@@ -53,7 +53,9 @@ Follow [the lifecycle reliability design](../lifecycle-reliability-design.md), [
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+2026-12-29 Cloud coordinator assigned recovery. Verify existing checkpoints and repair proven event loss, uncertain completion or shutdown gaps. No periodic reconciliation.
+
+Originally proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
 
 ## Blocker
 None.
