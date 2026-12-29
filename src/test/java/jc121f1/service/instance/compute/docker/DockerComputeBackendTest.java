@@ -34,6 +34,8 @@ import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.store.InstanceStore;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.ReadinessReason;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.DockerContainerEvent;
@@ -246,6 +248,31 @@ public class DockerComputeBackendTest {
             backend.start(row).join();
             Assertions.assertThat(running.get()).isTrue();
             Mockito.verify(dockerClient, Mockito.never()).removeContainerCmd(Mockito.anyString());
+        }
+    }
+
+    @Test
+    void readinessRequiresHealthyInspectionAndMatchingPublication() throws Exception {
+        var container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, "running");
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+        Mockito.doReturn(true).when(inspectContainerState).getRunning();
+        Instance row = Instance.builder().id(INSTANCE_ID).state(InstanceState.RUNNING).build();
+        try (var backend = newBackend()) {
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.NO_HEALTH_CHECK);
+            HealthState health = Mockito.mock(HealthState.class);
+            Mockito.when(inspectContainerState.getHealth()).thenReturn(health);
+            Mockito.when(health.getStatus()).thenReturn("starting", "unhealthy", "healthy", "sensitive output");
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.STARTING);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.UNHEALTHY);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.HEALTHY);
+            Assertions.assertThat(backend.inspectReadiness(row)).isEqualTo(ReadinessReason.OBSERVATION_UNAVAILABLE);
+            var published = row.toBuilder().containerPort(80).assignedHostPort(51234).build();
+            network(new Ports());
+            Assertions.assertThat(backend.inspectReadiness(published)).isEqualTo(ReadinessReason.PORT_MISMATCH);
+            Mockito.doReturn(false).when(inspectContainerState).getRunning();
+            Mockito.when(inspectContainerState.getExitCodeLong()).thenReturn(17L);
+            Assertions.assertThat(backend.inspectReadiness(row.toBuilder().state(InstanceState.STOPPED).build()))
+                    .isEqualTo(ReadinessReason.FAILED);
         }
     }
 

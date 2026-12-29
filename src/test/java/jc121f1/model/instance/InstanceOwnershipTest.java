@@ -8,6 +8,18 @@ import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
 
 class InstanceOwnershipTest {
     @Test
+    void stopIntentIsInternalAndReadinessIsResponseOnly() throws Exception {
+        var instance = Instance.builder().id("i-1").state(InstanceState.STOPPED).stopRequested(true)
+                .readiness("NOT_READY").readinessReason("STOPPED").build();
+        var schema = TableSchema.fromImmutableClass(Instance.class);
+        var row = schema.itemToMap(instance, true);
+        Assertions.assertThat(row).doesNotContainKeys("readiness", "readinessReason");
+        Assertions.assertThat(schema.mapToItem(row).stopRequested()).isTrue();
+        Assertions.assertThat(new ObjectMapper().writeValueAsString(instance))
+                .contains("readiness", "readinessReason").doesNotContain("stopRequested");
+    }
+
+    @Test
     void ownerIsPersistedAndSurvivesStateCopies() {
         Instance instance = Instance.builder()
                 .id("i-123")

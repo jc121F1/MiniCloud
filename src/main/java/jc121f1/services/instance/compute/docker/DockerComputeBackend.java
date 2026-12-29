@@ -22,6 +22,8 @@ import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.ReadinessReason;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
 
@@ -308,6 +310,55 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
                         throw new PortAllocator.BindConflict();
                     });
         });
+    }
+
+    /** Read-only inspection, independent of the lifecycle event stream and its status cache. */
+    public ReadinessReason inspectReadiness(Instance instance) {
+        requireOpen();
+        DockerContainer mapped = instanceToContainer.get(instance.id());
+        if (mapped == null) {
+            return ReadinessReason.FAILED;
+        }
+        if (mapped.checkedFor(instance).getStatus() == ComputeStatus.IMAGE_MISMATCH) {
+            return ReadinessReason.IMAGE_MISMATCH;
+        }
+        InspectContainerResponse response;
+        try {
+            response = dockerClient.inspectContainerCmd(mapped.getId()).exec();
+        } catch (NotFoundException absent) {
+            return ReadinessReason.FAILED;
+        }
+        if (mapped != instanceToContainer.get(instance.id()) || closed.get()) {
+            return ReadinessReason.OBSERVATION_UNAVAILABLE;
+        }
+        if (instance.imageDigest() != null && !instance.imageDigest().equals(response.getImageId())) {
+            return ReadinessReason.IMAGE_MISMATCH;
+        }
+        var state = response.getState();
+        if (state == null || state.getRunning() == null) {
+            return ReadinessReason.OBSERVATION_UNAVAILABLE;
+        }
+        if (!state.getRunning()) {
+            return instance.state() == InstanceState.STOPPED && Long.valueOf(0L).equals(state.getExitCodeLong())
+                    ? ReadinessReason.STOPPED : ReadinessReason.FAILED;
+        }
+        if (instance.state() != InstanceState.RUNNING || Boolean.TRUE.equals(state.getPaused())
+                || Boolean.TRUE.equals(state.getRestarting()) || Boolean.TRUE.equals(state.getDead())) {
+            return ReadinessReason.FAILED;
+        }
+        if (instance.containerPort() != null && (response.getNetworkSettings() == null
+                || !matchesPublication(instance, response.getNetworkSettings().getPorts()))) {
+            return ReadinessReason.PORT_MISMATCH;
+        }
+        if (state.getHealth() == null) {
+            return ReadinessReason.NO_HEALTH_CHECK;
+        }
+        return switch (state.getHealth().getStatus()) {
+            case "healthy" -> ReadinessReason.HEALTHY;
+            case "starting" -> ReadinessReason.STARTING;
+            case "unhealthy" -> ReadinessReason.UNHEALTHY;
+            case null, default -> ReadinessReason.OBSERVATION_UNAVAILABLE;
+        };
     }
 
     private static boolean matchesPublication(Instance instance, Ports ports) {

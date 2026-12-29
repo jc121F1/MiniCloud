@@ -35,6 +35,9 @@ public record Instance(@OpenApiRequired String name,
                        Integer hostPort,
                        Integer assignedHostPort,
                        String hostAddress,
+                       @DynamoDbIgnore String readiness,
+                       @DynamoDbIgnore String readinessReason,
+                       @JsonIgnore @OpenApiIgnore Boolean stopRequested,
                        @JsonIgnore @OpenApiIgnore Boolean imageExplicit,
                        @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
@@ -50,6 +53,10 @@ public record Instance(@OpenApiRequired String name,
     public static final String LEGACY_IMAGE = "jc121f1/alpine";
 
     public Instance {
+        if (readiness == null || readinessReason == null) {
+            readiness = "UNKNOWN";
+            readinessReason = "OBSERVATION_UNAVAILABLE";
+        }
         if (hostAddress != null && (assignedHostPort == null || !"127.0.0.1".equals(hostAddress))) {
             throw new IllegalArgumentException("Only loopback port mappings are supported");
         }
@@ -72,6 +79,18 @@ public record Instance(@OpenApiRequired String name,
 
     @JsonPOJOBuilder(withPrefix = "")
     public static class InstanceBuilder {
+
+        @DynamoDbIgnore
+        public InstanceBuilder readiness(String readiness) {
+            this.readiness = readiness;
+            return this;
+        }
+
+        @DynamoDbIgnore
+        public InstanceBuilder readinessReason(String readinessReason) {
+            this.readinessReason = readinessReason;
+            return this;
+        }
 
         @DynamoDbPartitionKey
         public InstanceBuilder id(String id) {

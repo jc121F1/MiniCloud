@@ -23,7 +23,6 @@ import jc121f1.services.instance.InstanceService;
 import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -99,11 +98,7 @@ public final class InstanceHandlers {
         }
         int pageSize = limit == null ? MAX_PAGE_SIZE : Integer.parseInt(limit);
 
-        // Apply the cursor only to the service's authorized view, even when the cursor row is gone.
-        ctx.json(service.list(caller, new ListInstanceRequest()).stream()
-                .filter(instance -> after == null || instance.id().compareTo(after) > 0)
-                .sorted(Comparator.comparing(Instance::id))
-                .limit(pageSize)
+        ctx.json(service.list(caller, new ListInstanceRequest(after, pageSize)).stream()
                 .map(InstanceV1::from)
                 .toList());
     }
