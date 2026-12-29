@@ -80,7 +80,7 @@ class AuthServiceFailureTest {
 
     @Test
     void failed_account_creation_never_creates_a_user_or_attempts_rollback() {
-        Mockito.when(accounts.create(Mockito.any())).thenReturn(CompletableFuture.failedFuture(failure));
+        Mockito.when(accounts.createWithOwner(Mockito.any(), Mockito.any())).thenReturn(CompletableFuture.failedFuture(failure));
         Assertions.assertThatThrownBy(() -> service.createUser(new CreateUserRequest(EMAIL, PASSWORD, null)))
                 .isInstanceOf(CompletionException.class).hasCause(failure);
         Mockito.verifyNoInteractions(users);

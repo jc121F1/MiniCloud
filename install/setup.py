@@ -95,23 +95,32 @@ def start(project, uid):
     sys.exit("Service checks failed. Inspect minicloud-dev-control and metadata logs, then retry.")
 
 
+def read_metadata(operation, query):
+    return json.loads(docker(
+        "exec", "-i", "minicloud-dev-metadata", "curl", "-fsS", "--max-time", "5",
+        "--aws-sigv4", "aws:amz:us-east-1:dynamodb", "-u", "dummy:dummy",
+        "-H", "Content-Type: application/x-amz-json-1.0",
+        "-H", f"X-Amz-Target: DynamoDB_20120810.{operation}", "-d", "@-", "http://localhost:8000/",
+        stdin=json.dumps(query)))
+
+
 def registration(email):
     # Login cannot distinguish an empty email index from a backend error.
     # Only during bootstrap, check the local base table with a strong read.
     query = dict(TableName="MiniCloudUserStore", ConsistentRead=True,
                  ProjectionExpression="userId,accountId", FilterExpression="email = :email",
                  ExpressionAttributeValues={":email": {"S": email}})
-    result = json.loads(docker(
-        "exec", "-i", "minicloud-dev-metadata", "curl", "-fsS", "--max-time", "5",
-        "--aws-sigv4", "aws:amz:us-east-1:dynamodb", "-u", "dummy:dummy",
-        "-H", "Content-Type: application/x-amz-json-1.0",
-        "-H", "X-Amz-Target: DynamoDB_20120810.Scan", "-d", "@-", "http://localhost:8000/",
-        stdin=json.dumps(query)))
+    result = read_metadata("Scan", query)
     if result.get("LastEvaluatedKey") or len(result["Items"]) > 1:
         sys.exit("Incomplete or ambiguous metadata lookup. Cannot confirm first owner.")
     if result["Items"]:
         item = result["Items"][0]
-        return [item["userId"]["S"], item["accountId"]["S"]]
+        account_id = item["accountId"]["S"]
+        account = read_metadata("GetItem", dict(TableName="MiniCloudIdentityStore", ConsistentRead=True,
+                                                ProjectionExpression="ownerId", Key={"accountId": {"S": account_id}}))
+        if account.get("Item", {}).get("ownerId") != item["userId"]:
+            sys.exit("Conflict. Registration does not match an account owner.")
+        return [item["userId"]["S"], account_id]
     return None
 
 

@@ -122,51 +122,28 @@ public class AuthServiceImpl implements AuthService {
         String email = createUserRequest.userEmail();
         String passwordHash = PasswordUtil.hash(createUserRequest.password().toCharArray());
 
-        Account account;
-        boolean accountCreated = false;
-        String accountId;
-        if (createUserRequest.accountId() == null) {
-            account = createAccount(userId, email);
-            accountId = account.accountId();
-            accountCreated = true;
+        String accountId = createUserRequest.accountId();
+        boolean newAccount = accountId == null;
+        if (newAccount) {
+            accountId = "a-" + UUID.randomUUID();
         } else {
-            Optional<Account> maybeAccount = accountStore.get(createUserRequest.accountId()).join();
-            if (maybeAccount.isPresent()) {
-                account = maybeAccount.get();
-                accountId = account.accountId();
-                if (maybeAccount.get().status() != Account.AccountStatus.ACTIVE) {
-                    throw new ValidationException("Cannot add user to a non-active account");
-                }
-            } else {
-                throw new ResourceNotFoundException("Account not found");
+            Account account = accountStore.get(accountId).join()
+                    .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
+            if (account.status() != Account.AccountStatus.ACTIVE) {
+                throw new ValidationException("Cannot add user to a non-active account");
             }
         }
 
-        try {
-            return userStore.create(User.builder()
-                    .userId(userId)
-                    .email(email)
-                    .passwordHash(passwordHash)
-                    .accountId(accountId)
-                    .createdAt(clock.instant())
-                    .build()
-            ).join();
-        } catch (RuntimeException e) {
-            if (accountCreated) {
-                rollbackAccount(account, e);
-            }
-            throw e;
+        Instant now = clock.instant();
+        User user = User.builder().userId(userId).email(email).passwordHash(passwordHash)
+                .accountId(accountId).createdAt(now).build();
+        if (!newAccount) {
+            return userStore.create(user).join();
         }
-    }
-
-    private void rollbackAccount(Account account, Exception cause) {
-        try {
-            accountStore.delete(account).join();
-        } catch (RuntimeException rollbackFailure) {
-            // Both the original failure and the rollback failure matter here —
-            // suppressing one would hide a real problem (an orphaned account).
-            cause.addSuppressed(rollbackFailure);
-        }
+        Account account = Account.builder().accountId(accountId).name(email)
+                .status(Account.AccountStatus.ACTIVE).ownerId(userId)
+                .createdAt(now).updatedAt(now).build();
+        return accountStore.createWithOwner(account, user).join();
     }
 
     @Override
@@ -430,18 +407,5 @@ public class AuthServiceImpl implements AuthService {
             throw new ValidationException(field + " is required",
                     java.util.List.of(new jc121f1.common.validation.FieldViolation(field, "required")));
         }
-    }
-
-    private Account createAccount(String userId, String email) {
-        Instant now = clock.instant();
-        return accountStore.create(Account.builder()
-                .accountId("a-" + UUID.randomUUID())
-                .name(email)
-                .status(Account.AccountStatus.ACTIVE)
-                .ownerId(userId)
-                .createdAt(now)
-                .updatedAt(now)
-                .build()
-        ).join();
     }
 }

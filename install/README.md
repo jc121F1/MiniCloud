@@ -76,10 +76,16 @@ Run offline checks with `python3 -B install/test_setup.py`. The control plane
 now accepts `MINICLOUD_METADATA_ENDPOINT` and still defaults to
 `http://localhost:8000` outside this deployment. No API or table schema changes.
 
-First claim and uncertain retries use a consistent read of the local user
-table through the metadata container. Only IDs for the supplied email are
-requested. Setup refuses an incomplete scan (one DynamoDB page maximum).
-Routine logins use the API. Recovery covers interrupted setup and lost replies
-after registration commits. The existing registration service writes account
-and user separately. A control-plane crash between those writes may leave an
-orphan account. This installer cannot repair partial database writes.
+First claim and uncertain retries check the local user table through the
+metadata container. The installer reads only matching IDs, confirms the
+account points back to that owner and refuses an incomplete scan (one DynamoDB
+page maximum). Routine logins use the API.
+
+New accounts, owners and both uniqueness records commit together in one
+DynamoDB transaction. If the control plane stops or a reply is lost, rerun
+with the original credentials. The installer can resume a committed claim
+or retry an uncommitted one. This does not repair older orphan records.
+An existing cached JAR keeps its previous behavior. To pick up this change,
+run the Compose down command above and keep all workloads. Move only
+`control.jar` out of the private directory and rerun setup from the updated
+checkout with the original state.

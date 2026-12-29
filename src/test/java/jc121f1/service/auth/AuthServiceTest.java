@@ -41,7 +41,6 @@ import java.util.Optional;
 import java.util.Base64;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 
 @MiniCloudTest
 public class AuthServiceTest {
@@ -108,25 +107,20 @@ public class AuthServiceTest {
                     .thenAnswer(invocation -> CompletableFuture.completedFuture(invocation.getArgument(0)));
         }
 
-        private Account prepareNewAccount() {
-            Account account = Account.builder().accountId(ACCOUNT_ID).status(Account.AccountStatus.ACTIVE).build();
-            Mockito.when(clock.instant()).thenReturn(NOW);
-            Mockito.when(accountStore.create(Mockito.any())).thenReturn(CompletableFuture.completedFuture(account));
-            return account;
-        }
-
         @Nested
         class When_creating_users {
             @Test
             void creates_an_account_owned_by_the_new_user_and_hashes_the_password() {
-                prepareUserCreation();
-                Mockito.when(accountStore.create(Mockito.any()))
-                        .thenAnswer(invocation -> CompletableFuture.completedFuture(invocation.getArgument(0)));
+                Mockito.when(clock.instant()).thenReturn(NOW);
+                Mockito.when(accountStore.createWithOwner(Mockito.any(), Mockito.any()))
+                        .thenAnswer(invocation -> CompletableFuture.completedFuture(invocation.getArgument(1)));
 
                 User result = authService.createUser(new CreateUserRequest(EMAIL, PASSWORD, null));
 
                 ArgumentCaptor<Account> account = ArgumentCaptor.forClass(Account.class);
-                Mockito.verify(accountStore).create(account.capture());
+                Mockito.verify(accountStore).createWithOwner(account.capture(), Mockito.same(result));
+                Mockito.verifyNoInteractions(userStore);
+                Mockito.verifyNoMoreInteractions(accountStore);
                 Assertions.assertThat(result.userId()).startsWith("u-");
                 Assertions.assertThat(result.email()).isEqualTo(EMAIL);
                 Assertions.assertThat(result.createdAt()).isEqualTo(NOW);
@@ -149,7 +143,7 @@ public class AuthServiceTest {
                 User result = authService.createUser(CALLER, new CreateUserRequest(EMAIL, PASSWORD, ACCOUNT_ID));
 
                 Assertions.assertThat(result.accountId()).isEqualTo(ACCOUNT_ID);
-                Mockito.verify(accountStore, Mockito.never()).create(Mockito.any());
+                Mockito.verify(accountStore, Mockito.never()).createWithOwner(Mockito.any(), Mockito.any());
             }
 
 
@@ -174,35 +168,6 @@ public class AuthServiceTest {
                             .isInstanceOf(ValidationException.class);
                 }
                 Mockito.verifyNoInteractions(userStore);
-            }
-
-            @Test
-            void rolls_back_a_new_account_if_user_creation_fails() {
-                Account account = prepareNewAccount();
-                RuntimeException failure = new IllegalStateException("user creation failed");
-                Mockito.when(userStore.create(Mockito.any())).thenReturn(CompletableFuture.failedFuture(failure));
-                Mockito.when(accountStore.delete(account)).thenReturn(CompletableFuture.completedFuture(null));
-
-                Assertions.assertThatThrownBy(() -> authService.createUser(
-                        new CreateUserRequest(EMAIL, PASSWORD, null)))
-                        .isInstanceOf(CompletionException.class).hasCause(failure);
-                Mockito.verify(accountStore).delete(account);
-            }
-
-            @Test
-            void preserves_both_failures_when_rollback_fails() {
-                Account account = prepareNewAccount();
-                RuntimeException failure = new IllegalStateException("user creation failed");
-                RuntimeException rollbackFailure = new IllegalStateException("rollback failed");
-                Mockito.when(userStore.create(Mockito.any())).thenReturn(CompletableFuture.failedFuture(failure));
-                Mockito.when(accountStore.delete(account)).thenReturn(CompletableFuture.failedFuture(rollbackFailure));
-
-                Throwable thrown = Assertions.catchThrowable(() -> authService.createUser(
-                        new CreateUserRequest(EMAIL, PASSWORD, null)));
-
-                Assertions.assertThat(thrown).hasCause(failure);
-                Assertions.assertThat(thrown.getSuppressed()).hasSize(1);
-                Assertions.assertThat(thrown.getSuppressed()[0]).hasCause(rollbackFailure);
             }
 
             @Test

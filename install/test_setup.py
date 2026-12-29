@@ -8,6 +8,16 @@ from unittest.mock import patch
 import setup
 
 
+class RegistrationTest(unittest.TestCase):
+    @patch("setup.read_metadata")
+    def test_recovery_requires_an_owner_not_a_member_or_missing_account(self, read):
+        user = {"userId": {"S": "u-test"}, "accountId": {"S": "a-test"}}
+        for result in ({}, {"Item": {"ownerId": {"S": "u-other"}}}):
+            read.side_effect = [{"Items": [user]}, result]
+            with self.assertRaisesRegex(SystemExit, "Conflict"):
+                setup.registration("member@example.invalid")
+
+
 class SetupTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
