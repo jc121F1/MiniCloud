@@ -110,6 +110,21 @@ class InstanceReconcilerTest {
     }
 
     @Test
+    void legacyMissingRowRecoversOnlyAfterVerifiedHealthyOwnershipWithoutRestart() {
+        fixture(InstanceState.MISSING, ComputeStatus.RUNNING);
+        Mockito.when(docker.canRecoverMissing(current)).thenReturn(false, true);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.MISSING);
+        Mockito.verifyNoInteractions(events);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+        assertThat(current.revision()).isEqualTo(8L);
+        Mockito.verify(docker, Mockito.never()).start(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).create(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
     void runningPortDriftQuarantinesOnlyAConfirmedMismatch() {
         fixture(InstanceState.RUNNING, ComputeStatus.RUNNING);
         current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();

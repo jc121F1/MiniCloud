@@ -22,6 +22,11 @@ class ReadinessReaderTest {
     private final Instance running = Instance.builder().id("i-1").accountId("a-1")
             .revision(2L).state(InstanceState.RUNNING).build();
 
+    @org.junit.jupiter.api.BeforeEach
+    void stableMapping() {
+        Mockito.when(docker.readinessGuard(Mockito.anyString())).thenReturn(() -> true);
+    }
+
     @Test
     void lifecycleAndDeliberateStopTakePrecedenceOverDockerHealth() {
         var starting = running.toBuilder().id("i-start").state(InstanceState.STARTING).build();

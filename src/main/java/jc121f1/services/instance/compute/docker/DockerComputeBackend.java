@@ -43,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -312,6 +313,28 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
         });
     }
 
+    /** While a list is assembled an event may supersede even an already completed inspection. */
+    public BooleanSupplier readinessGuard(String instanceId) {
+        DockerContainer captured = instanceToContainer.get(instanceId);
+        if (captured == null || captured.getStatus() != ComputeStatus.RUNNING) {
+            return () -> false;
+        }
+        AtomicLong generation = observationRevisions.computeIfAbsent(captured.getId(), ignored -> new AtomicLong());
+        long revision = generation.get();
+        return () -> !closed.get() && generation.get() == revision && instanceToContainer.get(instanceId) == captured;
+    }
+
+    /** For legacy health-induced MISSING rows, only after unambiguous inventory ownership checks. */
+    public boolean canRecoverMissing(Instance instance) {
+        String owner = instance.accountId();
+        if (instance.state() != InstanceState.MISSING || owner == null || owner.isBlank()
+                || Boolean.TRUE.equals(instance.stopRequested())) {
+            return false;
+        }
+        BooleanSupplier current = readinessGuard(instance.id());
+        return inspectReadiness(instance) == ReadinessReason.HEALTHY && current.getAsBoolean();
+    }
+
     /** Read-only inspection, independent of the lifecycle event stream and its status cache. */
     public ReadinessReason inspectReadiness(Instance instance) {
         requireOpen();
@@ -334,26 +357,52 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
         if (instance.imageDigest() != null && !instance.imageDigest().equals(response.getImageId())) {
             return ReadinessReason.IMAGE_MISMATCH;
         }
+        if (instance.state() == InstanceState.MISSING) {
+            var config = response.getConfig();
+            if (config == null) {
+                return ReadinessReason.OBSERVATION_UNAVAILABLE;
+            }
+            var labels = config.getLabels();
+            if (labels == null || !instance.id().equals(labels.get(INSTANCE_LABEL_KEY))
+                    || !("/MiniCloud-" + instance.id()).equals(response.getName())
+                    || !mapped.getId().equals(response.getId())) {
+                return ReadinessReason.OBSERVATION_UNAVAILABLE;
+            }
+            if (instance.imageDigest() == null && (instance.imageExplicit() != null
+                    || !Instance.LEGACY_IMAGE.equals(instance.image()) || !Instance.LEGACY_IMAGE.equals(config.getImage()))) {
+                return ReadinessReason.IMAGE_MISMATCH;
+            }
+        }
         var state = response.getState();
-        if (state == null || state.getRunning() == null) {
+        if (state == null) {
             return ReadinessReason.OBSERVATION_UNAVAILABLE;
         }
-        if (!state.getRunning()) {
+        Boolean running = state.getRunning();
+        if (running == null) {
+            return ReadinessReason.OBSERVATION_UNAVAILABLE;
+        }
+        if (!running) {
             return instance.state() == InstanceState.STOPPED && Long.valueOf(0L).equals(state.getExitCodeLong())
                     ? ReadinessReason.STOPPED : ReadinessReason.FAILED;
         }
-        if (instance.state() != InstanceState.RUNNING || Boolean.TRUE.equals(state.getPaused())
+        if ((instance.state() != InstanceState.RUNNING && instance.state() != InstanceState.MISSING)
+                || Boolean.TRUE.equals(state.getPaused())
                 || Boolean.TRUE.equals(state.getRestarting()) || Boolean.TRUE.equals(state.getDead())) {
             return ReadinessReason.FAILED;
         }
-        if (instance.containerPort() != null && (response.getNetworkSettings() == null
-                || !matchesPublication(instance, response.getNetworkSettings().getPorts()))) {
+        var network = response.getNetworkSettings();
+        if (instance.containerPort() != null && (network == null || !matchesPublication(instance, network.getPorts()))) {
             return ReadinessReason.PORT_MISMATCH;
         }
-        if (state.getHealth() == null) {
+        var health = state.getHealth();
+        if (health == null) {
             return ReadinessReason.NO_HEALTH_CHECK;
         }
-        return switch (state.getHealth().getStatus()) {
+        Integer failures = health.getFailingStreak();
+        if (failures != null && failures > 0) {
+            return ReadinessReason.UNHEALTHY;
+        }
+        return switch (health.getStatus()) {
             case "healthy" -> ReadinessReason.HEALTHY;
             case "starting" -> ReadinessReason.STARTING;
             case "unhealthy" -> ReadinessReason.UNHEALTHY;

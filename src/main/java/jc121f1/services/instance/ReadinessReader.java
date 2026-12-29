@@ -19,6 +19,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /** One deadline per authorized response, with a shared cap even when Docker outlives the deadline. */
 final class ReadinessReader implements AutoCloseable {
@@ -60,6 +61,9 @@ final class ReadinessReader implements AutoCloseable {
                                 break;
                             }
                             Instance instance = authorized.get(index);
+                            if (instance.state() == InstanceState.RUNNING) {
+                                batch.guards.put(instance.id(), docker.readinessGuard(instance.id()));
+                            }
                             ReadinessReason reason = observe(docker, instance);
                             if (batch.open) {
                                 batch.results.put(instance.id(), reason);
@@ -82,6 +86,9 @@ final class ReadinessReader implements AutoCloseable {
                 ReadinessReason reason = closed || batch.invalidated.contains(row.id())
                         ? ReadinessReason.OBSERVATION_UNAVAILABLE
                         : batch.results.getOrDefault(row.id(), ReadinessReason.OBSERVATION_UNAVAILABLE);
+                if (reason == ReadinessReason.HEALTHY && !batch.guards.get(row.id()).getAsBoolean()) {
+                    reason = ReadinessReason.OBSERVATION_UNAVAILABLE;
+                }
                 return row.toBuilder().readiness(reason.readiness()).readinessReason(reason.name()).build();
             }).toList();
         } finally {
@@ -121,6 +128,7 @@ final class ReadinessReader implements AutoCloseable {
     private static final class Batch {
         private final Set<String> invalidated = ConcurrentHashMap.newKeySet();
         private final Map<String, ReadinessReason> results = new ConcurrentHashMap<>();
+        private final Map<String, BooleanSupplier> guards = new ConcurrentHashMap<>();
         private final AtomicInteger next = new AtomicInteger();
         private volatile boolean open = true;
     }
