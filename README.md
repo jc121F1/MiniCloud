@@ -95,7 +95,15 @@ The current Docker implementation uses the `jc121f1/alpine` image and tracks the
 
 The service is implemented using Javalin and listens on port **7070** by default.
 
-Current routes include:
+Use the v1 instance collection for new create, list and describe requests. The corresponding unversioned endpoints remain available for existing clients with no scheduled removal. Start, stop and delete still use the original routes.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `POST` | `/v1/instances` | Create an instance with the same body and optional client token as `POST /instances` |
+| `GET` | `/v1/instances` | List a page of instances visible to the caller |
+| `GET` | `/v1/instances/{instanceId}` | Describe one instance by ID |
+
+Legacy routes
 
 | Method | Endpoint              | Description           |
 |--------|-----------------------|-----------------------|
@@ -233,62 +241,35 @@ or execute the generated JAR from the build output.
 
 ## Example API Usage
 
-### Create an instance
+Set `TOKEN` to a session token returned by the auth service and `BASE` to the instance service URL. The examples use a local development service.
 
 ```bash
-curl -X POST http://localhost:7070/instances \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "example",
-    "cpu": 2,
-    "memory": 1024
-  }'
+BASE=http://localhost:7070
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"example","cpu":2,"memory":1024,"clientToken":"example-create-01"}' \
+  "$BASE/v1/instances"
 ```
 
-### List instances
+Retry the same request with the same token to retrieve the existing instance. Reusing it for a different configuration returns HTTP 409 while the instance exists. Set `INSTANCE_ID` to the response's `id` value for the describe request.
 
 ```bash
-curl http://localhost:7070/instances
+curl -H "Authorization: Bearer $TOKEN" "$BASE/v1/instances/$INSTANCE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$BASE/v1/instances?limit=10"
 ```
 
-### Describe an instance
+The list response is a JSON array ordered by ascending ID. Set `LAST_ID` to the last ID from the previous page. The next page excludes that ID. Stop on an empty page. A page reflects the caller's current access and may change between requests. The handler paginates the authorized service result in memory.
 
 ```bash
-curl -X POST http://localhost:7070/instances/describe \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id": "INSTANCE_ID"
-  }'
+curl -H "Authorization: Bearer $TOKEN" "$BASE/v1/instances?limit=10&after=$LAST_ID"
 ```
 
-### Start an instance
+Supply each parameter at most once. The default limit is 100 and valid values are 1 through 100. Invalid pagination values return HTTP 400 with field details. The original list route continues to return the full authorized list.
+
+For lifecycle operations, set `ACTION` to `start`, `stop` or `delete` and use an instance you control. Deletion removes the container and its record.
 
 ```bash
-curl -X POST http://localhost:7070/instances/start \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id": "INSTANCE_ID"
-  }'
-```
-
-### Stop an instance
-
-```bash
-curl -X POST http://localhost:7070/instances/stop \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id": "INSTANCE_ID"
-  }'
-```
-
-### Delete an instance
-
-```bash
-curl -X POST http://localhost:7070/instances/delete \
-  -H "Content-Type: application/json" \
-  -d '{
-    "id": "INSTANCE_ID"
-  }'
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"instanceId\":\"$INSTANCE_ID\"}" "$BASE/instances/$ACTION"
 ```
 
 ## Architecture

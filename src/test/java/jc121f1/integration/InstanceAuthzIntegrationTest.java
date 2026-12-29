@@ -1,5 +1,6 @@
 package jc121f1.integration;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import jc121f1.dagger.AuthorizationCatalogModule;
 import jc121f1.dagger.instance.InstanceWebServiceComponent;
@@ -56,6 +57,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 class InstanceAuthzIntegrationTest {
     private static final String ACCOUNT = "a-1";
@@ -126,6 +128,124 @@ class InstanceAuthzIntegrationTest {
     void teardown() {
         client.close();
         app.stop();
+    }
+
+    @Test
+    void v1DescribeUsesOnlyThePathIdAndEnforcesStoredOwnership() throws Exception {
+        String path = "/v1/instances/" + FIRST.id();
+        Assertions.assertThat(send("GET", path, "", null).statusCode()).isEqualTo(401);
+        Assertions.assertThat(send("GET", path, "", "member-token").statusCode()).isEqualTo(403);
+        Assertions.assertThat(send("GET", "/v1/instances/" + FOREIGN.id(), "", "owner-token").statusCode())
+                .isEqualTo(403);
+        var described = send("GET", path, "", "owner-token");
+        Assertions.assertThat(described.statusCode()).isEqualTo(200);
+        var response = new ObjectMapper().readTree(described.body());
+        Assertions.assertThat(response.path("id").asText()).isEqualTo(FIRST.id());
+        Assertions.assertThat(response.propertyStream().map(java.util.Map.Entry::getKey).toList())
+                .containsExactlyInAnyOrder("id", "name", "cpu", "memory", "state");
+
+        Mockito.when(instances.get("i-missing")).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+        Mockito.when(instances.getByName("i-missing")).thenReturn(found(FIRST));
+        Assertions.assertThat(send("GET", "/v1/instances/i-missing", "", "owner-token").statusCode()).isEqualTo(404);
+        var invalid = send("GET", "/v1/instances/first", "", "owner-token");
+        Assertions.assertThat(invalid.statusCode()).isEqualTo(400);
+        Assertions.assertThat(invalid.body()).contains("instanceId", "invalid_format");
+        Mockito.verify(instances, Mockito.never()).getByName(Mockito.any());
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    @Test
+    void v1PagesOnlyVisibleRowsInIdOrderAndResumesAfterDeletedCursor() throws Exception {
+        String path = "/v1/instances?limit=1";
+        Assertions.assertThat(send("GET", path, "", "member-token").statusCode()).isEqualTo(403);
+        Instance denied = instance("i-0", "denied", ACCOUNT);
+        attach("u-owner", Session.SubjectType.USER, policy("p-deny", PolicyDocument.Effect.DENY,
+                "instance:Describe", resource(denied)));
+        Mockito.when(instances.list()).thenReturn(CompletableFuture.completedFuture(
+                List.of(denied, SECOND, FOREIGN, FIRST)));
+        var page = send("GET", path, "", "owner-token");
+        Assertions.assertThat(page.statusCode()).isEqualTo(200);
+        var json = new ObjectMapper();
+        Assertions.assertThat(json.readTree(page.body()).findValuesAsText("id")).containsExactly(FIRST.id());
+
+        Mockito.when(instances.list()).thenReturn(CompletableFuture.completedFuture(List.of(SECOND, FOREIGN)));
+        var next = send("GET", path + "&after=" + FIRST.id(), "", "owner-token");
+        Assertions.assertThat(next.statusCode()).isEqualTo(200);
+        Assertions.assertThat(json.readTree(next.body()).findValuesAsText("id")).containsExactly(SECOND.id());
+        Assertions.assertThat(send("GET", path + "&after=" + SECOND.id(), "", "owner-token").body()).isEqualTo("[]");
+    }
+
+    @Test
+    void v1LimitsTheDefaultPageWithoutTruncatingLegacyResults() throws Exception {
+        List<Instance> rows = IntStream.rangeClosed(100, 200)
+                .mapToObj(index -> instance("i-" + index, "name-" + index, ACCOUNT)).toList();
+        Mockito.when(instances.list()).thenReturn(CompletableFuture.completedFuture(rows));
+        var json = new ObjectMapper();
+        var page = send("GET", "/v1/instances", "", "owner-token");
+        Assertions.assertThat(page.statusCode()).isEqualTo(200);
+        Assertions.assertThat(json.readTree(page.body()).findValuesAsText("id")).hasSize(100).endsWith("i-199");
+        var legacy = send("GET", "/instances", "", "owner-token");
+        Assertions.assertThat(legacy.statusCode()).isEqualTo(200);
+        Assertions.assertThat(json.readTree(legacy.body()).findValuesAsText("id")).hasSize(101).endsWith("i-200");
+    }
+
+    @Test
+    void v1RejectsInvalidAndRepeatedPagingParametersBeforeListing() throws Exception {
+        for (String query : List.of("limit=0", "limit=101", "limit=abc", "limit=1&limit=2",
+                "limit=99999999999999", "after=", "after=bad-value", "after=i-1&after=i-2")) {
+            var response = send("GET", "/v1/instances?" + query, "", "owner-token");
+            Assertions.assertThat(response.statusCode()).as(query).isEqualTo(400);
+            Assertions.assertThat(response.body()).contains("fields", query.split("=")[0], "invalid_format")
+                    .doesNotContain("bad-value");
+        }
+        Mockito.verify(instances, Mockito.never()).list();
+    }
+
+    @Test
+    void v1CreateSharesTokenAndOwnershipWithLegacyCreate() throws Exception {
+        String body = """
+                {"name":"new","cpu":1,"memory":1,"clientToken":"retry-1","accountId":"a-spoofed"}
+                """;
+        AtomicReference<Instance> stored = new AtomicReference<>();
+        Mockito.when(instances.getByClientToken(ACCOUNT, "retry-1")).thenAnswer(call ->
+                CompletableFuture.completedFuture(Optional.ofNullable(stored.get())));
+        Mockito.when(instances.create(Mockito.any())).thenAnswer(call -> {
+            stored.set(call.getArgument(0));
+            return foundItem(stored.get());
+        });
+        var created = send("POST", "/v1/instances", body, "owner-token");
+        Assertions.assertThat(created.statusCode()).isEqualTo(200);
+        Assertions.assertThat(stored.get().accountId()).isEqualTo(ACCOUNT);
+        Assertions.assertThat(created.body()).contains(stored.get().id()).doesNotContain("retry-1", "accountId");
+        var replay = send("POST", "/instances", body, "owner-token");
+        Assertions.assertThat(replay.statusCode()).isEqualTo(200);
+        Assertions.assertThat(replay.body()).contains(stored.get().id());
+        Mockito.verify(instances).create(Mockito.any());
+        Mockito.verify(backend).create(Mockito.any());
+        Mockito.verify(backend).start(Mockito.any());
+    }
+
+    @Test
+    void v1CreatePreservesAuthorizationAndFieldValidation() throws Exception {
+        String path = "/v1/instances";
+        Assertions.assertThat(send("POST", path, "{", null).statusCode()).isEqualTo(401);
+        Assertions.assertThat(send("POST", path, createBody(ACCOUNT), "member-token").statusCode()).isEqualTo(403);
+        var invalid = send("POST", path, """
+                {"name":"","cpu":0,"memory":1,"clientToken":"private value"}
+                """, "owner-token");
+        Assertions.assertThat(invalid.statusCode()).isEqualTo(400);
+        Assertions.assertThat(invalid.body()).contains("name", "required", "cpu", "must_be_positive",
+                "clientToken", "invalid_format").doesNotContain("private value");
+        for (String mediaType : List.of("text/plain", "application/json-invalid")) {
+            var unsupported = send("POST", path, createBody(ACCOUNT), "owner-token", mediaType);
+            Assertions.assertThat(unsupported.statusCode()).isEqualTo(415);
+            Assertions.assertThat(unsupported.body()).contains("HTTP request rejected").doesNotContain(ACCOUNT);
+        }
+        var malformed = send("POST", path, "{", "owner-token");
+        Assertions.assertThat(malformed.statusCode()).isEqualTo(400);
+        Assertions.assertThat(malformed.body()).contains("request", "invalid_format");
+        Mockito.verify(instances, Mockito.never()).create(Mockito.any());
+        Mockito.verifyNoInteractions(backend);
     }
 
     @Test
@@ -362,8 +482,13 @@ class InstanceAuthzIntegrationTest {
     }
 
     private HttpResponse<String> send(String method, String path, String body, String token) throws Exception {
+        return send(method, path, body, token, "application/json");
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, String token, String type)
+            throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + app.port() + path))
-                .header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(body));
+                .header("Content-Type", type).method(method, HttpRequest.BodyPublishers.ofString(body));
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }

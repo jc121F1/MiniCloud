@@ -2,11 +2,15 @@ package jc121f1.wbs.handlers.instance;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.javalin.http.Context;
+import io.javalin.http.HttpResponseException;
 import io.javalin.openapi.HttpMethod;
 import io.javalin.openapi.OpenApi;
 import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiRequestBody;
 import io.javalin.openapi.OpenApiResponse;
+import jc121f1.common.validation.FieldViolation;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.AuthContext;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
@@ -19,16 +23,105 @@ import jc121f1.services.instance.InstanceService;
 import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
 
 /** HTTP endpoints owned by the instance service. Business rules remain in InstanceService. */
 public final class InstanceHandlers {
+    private static final Pattern INSTANCE_ID = Pattern.compile("i-[A-Za-z0-9_-]+");
+    private static final int MAX_PAGE_SIZE = 100;
     private final InstanceService service;
 
     @Inject
     @SuppressFBWarnings(value = "EI_EXPOSE_REP2", justification = "InstanceService is an intentionally shared dependency.")
     public InstanceHandlers(InstanceService service) {
         this.service = service;
+    }
+
+    @OpenApi(summary = "Create instance", operationId = "createInstanceV1", path = "/v1/instances",
+            methods = HttpMethod.POST, tags = {"Instance"},
+            requestBody = @OpenApiRequestBody(required = true, content = @OpenApiContent(from = CreateInstanceRequest.class)),
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceV1.class)))
+    public void createV1(@NotNull Context ctx) {
+        var caller = AuthContext.require(ctx);
+        String contentType = ctx.header("Content-Type");
+        if (contentType == null || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].strip())) {
+            rejectHttp(ctx, 415);
+            return;
+        }
+        CreateInstanceRequest request;
+        try {
+            request = ctx.bodyAsClass(CreateInstanceRequest.class);
+        } catch (HttpResponseException rejection) {
+            rejectHttp(ctx, rejection.getStatus());
+            return;
+        } catch (Exception malformed) {
+            // Parser diagnostics may include the request body.
+            throw invalidField("request");
+        }
+        if (request == null) {
+            throw invalidField("request");
+        }
+        ctx.json(InstanceV1.from(service.create(caller, request)));
+    }
+
+    @OpenApi(summary = "Describe instance by ID", operationId = "describeInstanceV1",
+            path = "/v1/instances/{instanceId}", methods = HttpMethod.GET, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceV1.class)))
+    public void getV1(@NotNull Context ctx) {
+        var caller = AuthContext.require(ctx);
+        String id = ctx.pathParam("instanceId");
+        if (!INSTANCE_ID.matcher(id).matches()) {
+            throw invalidField("instanceId");
+        }
+        ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(id, null))));
+    }
+
+    @OpenApi(summary = "List visible instances in ascending ID order", operationId = "listInstancesV1",
+            path = "/v1/instances", methods = HttpMethod.GET, tags = {"Instance"},
+            queryParams = {
+                @OpenApiParam(name = "limit", type = Integer.class, description = "Page size, 1 to 100 (default 100)"),
+                @OpenApiParam(name = "after", description = "Last instance ID on the previous page, exclusive")
+            },
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceV1[].class)))
+    public void listV1(@NotNull Context ctx) {
+        var caller = AuthContext.require(ctx);
+        String after = singleQueryParam(ctx, "after");
+        if (after != null && !INSTANCE_ID.matcher(after).matches()) {
+            throw invalidField("after");
+        }
+        String limit = singleQueryParam(ctx, "limit");
+        if (limit != null && !limit.matches("[1-9][0-9]?|100")) {
+            throw invalidField("limit");
+        }
+        int pageSize = limit == null ? MAX_PAGE_SIZE : Integer.parseInt(limit);
+
+        // Apply the cursor only to the service's authorized view, even when the cursor row is gone.
+        ctx.json(service.list(caller, new ListInstanceRequest()).stream()
+                .filter(instance -> after == null || instance.id().compareTo(after) > 0)
+                .sorted(Comparator.comparing(Instance::id))
+                .limit(pageSize)
+                .map(InstanceV1::from)
+                .toList());
+    }
+
+    private static String singleQueryParam(Context ctx, String name) {
+        List<String> values = ctx.queryParams(name);
+        if (values.size() > 1) {
+            throw invalidField(name);
+        }
+        return values.isEmpty() ? null : values.getFirst();
+    }
+
+    private static void rejectHttp(Context ctx, int status) {
+        ctx.status(status).json(Map.of("statusCode", status, "message", "HTTP request rejected"));
+    }
+
+    private static RequestValidationException invalidField(String field) {
+        return new RequestValidationException(List.of(new FieldViolation(field, "invalid_format")));
     }
 
     @OpenApi(summary = "Create instance", operationId = "createInstance", path = "/instances",

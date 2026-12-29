@@ -45,6 +45,12 @@ public class InstanceWebService extends WebService {
             config.routes.apiBuilder(() -> {
                 get(rootHandler);
 
+                path("v1/instances", () -> {
+                    get(handlers::listV1);
+                    post(handlers::createV1);
+                    get("{instanceId}", handlers::getV1);
+                });
+
                 path("instances", () -> {
                     get(handlers::list);
                     post(handlers::create);
