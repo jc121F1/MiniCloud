@@ -263,6 +263,21 @@ public class DockerComputeBackend implements ComputeBackend {
         return containerId;
     }
 
+    public DockerInventory inventory() {
+        requireOpen();
+        return DockerInventory.from(dockerClient.listContainersCmd().withShowAll(true).exec());
+    }
+
+    /** Only called under the service's per-instance reconciliation exclusion. */
+    public void refreshMapping(String id, DockerContainer observed) {
+        requireOpen();
+        if (observed == null) {
+            instanceToContainer.remove(id);
+        } else {
+            instanceToContainer.put(id, observed);
+        }
+    }
+
     private CompletableFuture<Void> reconcileContainers() {
         return CompletableFuture.runAsync(() -> {
             List<Container> containers = dockerClient.listContainersCmd()

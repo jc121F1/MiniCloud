@@ -1,0 +1,188 @@
+package jc121f1.services.instance;
+
+import com.github.dockerjava.api.model.Container;
+import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.dao.DockerContainer;
+import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.instance.compute.docker.DockerComputeBackend;
+import jc121f1.services.instance.compute.docker.DockerInventory;
+import jc121f1.services.instance.events.EventBus;
+import jc121f1.services.instance.events.InstanceRepairEvent;
+import jc121f1.services.instance.events.InstanceRepairEvent.Action;
+import jc121f1.services.instance.store.InstanceStore;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class InstanceReconcilerTest {
+    private static final String ID = "i-test";
+    private final DockerComputeBackend docker = Mockito.mock();
+    private final InstanceStore store = Mockito.mock();
+    private final EventBus events = Mockito.mock();
+    private final LifecycleActivity activity = new LifecycleActivity();
+    private final InstanceReconciler loop = new InstanceReconciler(store, docker, events, activity);
+    private Instance current;
+
+    @AfterEach
+    void close() {
+        loop.close();
+    }
+
+    private void fixture(InstanceState intent, ComputeStatus status) {
+        current = Instance.builder().id(ID).accountId("owner").revision(7L).state(intent).build();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(current)));
+        Mockito.when(store.get(ID, true)).thenAnswer(call -> CompletableFuture.completedFuture(Optional.of(current)));
+        Mockito.when(store.update(Mockito.any(), Mockito.any())).thenAnswer(call -> {
+            assertThat((Instance) call.getArgument(0)).isEqualTo(current);
+            Instance next = call.getArgument(1);
+            current = next.toBuilder().revision(current.revision() + 1).build();
+            return CompletableFuture.completedFuture(current);
+        });
+        DockerContainer item = DockerContainer.builder().id("cid").instanceId(ID).status(status).build();
+        Mockito.when(docker.inventory()).thenReturn(new DockerInventory(
+                status == ComputeStatus.MISSING ? Map.of() : Map.of(ID, item), Set.of()));
+        Mockito.when(docker.create(Mockito.any())).thenReturn(CompletableFuture.completedFuture(null));
+        Mockito.when(docker.start(Mockito.any())).thenReturn(CompletableFuture.completedFuture(null));
+        Mockito.when(docker.stop(Mockito.any())).thenReturn(CompletableFuture.completedFuture(null));
+        Mockito.when(docker.delete(Mockito.any())).thenReturn(CompletableFuture.completedFuture(null));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "RUNNING,MISSING,RUNNING,RECREATE",
+            "RUNNING,STOPPED,RUNNING,START",
+            "STARTING,RUNNING,RUNNING,COMPLETE",
+            "STARTING,MISSING,RUNNING,RECREATE",
+            "STARTING,STOPPED,RUNNING,START",
+            "STOPPED,RUNNING,STOPPED,STOP",
+            "STOPPING,RUNNING,STOPPED,STOP",
+            "STOPPING,STOPPED,STOPPED,COMPLETE",
+            "STOPPING,MISSING,MISSING,COMPLETE",
+            "STOPPED,MISSING,MISSING,COMPLETE"
+    })
+    void repairs(InstanceState intent, ComputeStatus status, InstanceState result, Action action) {
+        fixture(intent, status);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(result);
+        assertThat(current.revision()).isEqualTo(intent.isTransitioning() ? 8L : 9L);
+        Mockito.verify(docker, Mockito.times(action == Action.RECREATE ? 1 : 0)).create(Mockito.any());
+        Mockito.verify(docker, Mockito.times(action == Action.RECREATE || action == Action.START ? 1 : 0))
+                .start(Mockito.any());
+        Mockito.verify(docker, Mockito.times(action == Action.STOP ? 1 : 0)).stop(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, intent, status, result, action));
+    }
+
+    @Test
+    void completesExplicitDeletionOnlyAfterDocker() {
+        fixture(InstanceState.DELETING, ComputeStatus.RUNNING);
+        Mockito.when(store.delete(current)).thenReturn(CompletableFuture.completedFuture(null));
+        loop.runOnce();
+        var order = Mockito.inOrder(docker, store);
+        order.verify(docker).delete(current);
+        order.verify(store).delete(current);
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, current.state(),
+                ComputeStatus.RUNNING, null, Action.DELETE));
+    }
+
+    @Test
+    void quarantinesOrphanWithoutMutatingDocker() {
+        fixture(InstanceState.DELETING, ComputeStatus.RUNNING);
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of()));
+        Mockito.when(store.get(ID, true)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+        loop.runOnce();
+        Mockito.verify(docker).inventory();
+        Mockito.verify(docker).refreshMapping(ID, null);
+        Mockito.verifyNoMoreInteractions(docker);
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, null, ComputeStatus.RUNNING,
+                null, Action.QUARANTINE));
+    }
+
+    @Test
+    void avoidsActiveAndOverlappingApiRequests() {
+        fixture(InstanceState.STARTING, ComputeStatus.MISSING);
+        activity.enter(ID);
+        loop.runOnce();
+        activity.leave(ID);
+        Mockito.when(docker.inventory()).thenAnswer(call -> {
+            activity.enter(ID);
+            activity.leave(ID);
+            return new DockerInventory(Map.of(), Set.of());
+        });
+        loop.runOnce();
+        Mockito.verify(docker, Mockito.never()).create(Mockito.any());
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
+    void retriesAfterOutagesAndLostCommandResponse() {
+        fixture(InstanceState.RUNNING, ComputeStatus.STOPPED);
+        Mockito.when(store.list()).thenThrow(new IllegalStateException())
+                .thenReturn(CompletableFuture.completedFuture(List.of(current)));
+        DockerInventory observed = docker.inventory();
+        Mockito.when(docker.inventory()).thenThrow(new IllegalStateException()).thenReturn(observed);
+        Mockito.when(docker.start(Mockito.any())).thenReturn(CompletableFuture.failedFuture(new IllegalStateException()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        loop.runOnce();
+        loop.runOnce();
+        assertThat(current.revision()).isEqualTo(7L);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.STARTING);
+        Mockito.verifyNoInteractions(events);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+    }
+
+    @Test
+    void closeDuringCreatePreventsFollowUpCommandsAndNewPasses() {
+        fixture(InstanceState.STARTING, ComputeStatus.MISSING);
+        Mockito.when(docker.create(current)).thenAnswer(call -> {
+            loop.close();
+            return CompletableFuture.completedFuture(null);
+        });
+        loop.runOnce();
+        loop.runOnce();
+        Mockito.verify(docker).inventory();
+        Mockito.verify(docker, Mockito.never()).start(Mockito.any());
+        Mockito.verifyNoInteractions(events);
+    }
+
+    @Test
+    void rejectsUnlabelledMismatchedPausedAndDuplicateContainers() {
+        fixture(InstanceState.DELETING, ComputeStatus.RUNNING);
+        Container owned = container(ID, "running");
+        assertThat(DockerInventory.from(List.of(owned)).owned()).containsKey(ID);
+        for (var candidates : List.of(List.of(container(null, "running")), List.of(container("other", "running")),
+                List.of(container(ID, "paused")), List.of(owned, container(ID, "running")))) {
+            DockerInventory snapshot = DockerInventory.from(candidates);
+            assertThat(snapshot.blocked()).contains(ID);
+            assertThat(snapshot.owned()).isEmpty();
+            Mockito.when(docker.inventory()).thenReturn(snapshot);
+            loop.runOnce();
+        }
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
+        Mockito.verifyNoInteractions(events);
+    }
+
+    private Container container(String label, String state) {
+        Container item = Mockito.mock();
+        Mockito.when(item.getId()).thenReturn("cid");
+        Mockito.when(item.getNames()).thenReturn(new String[]{"/MiniCloud-" + ID});
+        Mockito.when(item.getState()).thenReturn(state);
+        Mockito.when(item.getLabels()).thenReturn(label == null ? Map.of()
+                : Map.of(DockerComputeBackend.INSTANCE_LABEL_KEY, label));
+        return item;
+    }
+}
