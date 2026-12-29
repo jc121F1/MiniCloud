@@ -132,6 +132,41 @@ class InstanceStartupTest {
     }
 
     @Test
+    void recoveredCreateCompletingAfterDeadlineDoesNotStartTheContainer() {
+        Instance starting = Instance.builder().id("i-1").state(InstanceState.STARTING).build();
+        CompletableFuture<Void> create = new CompletableFuture<>();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(starting)));
+        Mockito.when(backend.describeStatuses(List.of(starting))).thenReturn(Map.of());
+        Mockito.when(backend.create(starting)).thenReturn(create);
+        InstanceServiceImpl bounded = new InstanceServiceImpl(Clock.systemUTC(), backend, events, store,
+                Mockito.mock(AuthorizationService.class), Duration.ofMillis(250));
+
+        Assertions.assertThatThrownBy(bounded::initialize).hasRootCauseInstanceOf(TimeoutException.class);
+        Mockito.verify(backend).create(starting);
+        create.complete(null);
+
+        Mockito.verify(backend, Mockito.never()).start(Mockito.any());
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void recoveredDeleteCompletingAfterDeadlineKeepsTheReservation() {
+        Instance deleting = Instance.builder().id("i-1").state(InstanceState.DELETING).build();
+        CompletableFuture<Void> delete = new CompletableFuture<>();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(deleting)));
+        Mockito.when(backend.describeStatuses(List.of(deleting))).thenReturn(Map.of());
+        Mockito.when(backend.delete(deleting)).thenReturn(delete);
+        InstanceServiceImpl bounded = new InstanceServiceImpl(Clock.systemUTC(), backend, events, store,
+                Mockito.mock(AuthorizationService.class), Duration.ofMillis(250));
+
+        Assertions.assertThatThrownBy(bounded::initialize).hasRootCauseInstanceOf(TimeoutException.class);
+        Mockito.verify(backend).delete(deleting);
+        delete.complete(null);
+
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
     void asynchronousStartupFailurePropagatesAndRemovesSubscription() {
         IllegalStateException failure = new IllegalStateException("database unavailable");
         Mockito.when(store.list()).thenReturn(CompletableFuture.failedFuture(failure));

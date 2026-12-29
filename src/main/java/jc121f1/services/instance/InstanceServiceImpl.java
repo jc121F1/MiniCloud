@@ -133,9 +133,12 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 eventBus.subscribe(InstanceHealthEvent.class, healthConsumer);
             }
             startupDeadlineNanos = System.nanoTime() + startupDeadline.toNanos();
-            reconcileExistingInstances(startupDeadlineNanos)
+            // A completed store future can run the entire recovery chain inline, before orTimeout is installed.
+            CompletableFuture.completedFuture(null)
+                    .thenComposeAsync(ignored -> reconcileExistingInstances(), Thread::startVirtualThread)
                     .orTimeout(startupDeadline.toNanos(), TimeUnit.NANOSECONDS)
                     .join();
+            requireRecoveryActive();
             synchronized (this) {
                 if (closed) {
                     throw new IllegalStateException("Instance service is closed");
@@ -143,7 +146,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 initialized = true;
             }
             initializationAttempt.complete(null);
-        } catch (RuntimeException | Error failure) {
+        } catch (RuntimeException | Error startupFailure) {
+            Throwable failure = startupFailure;
+            while (failure instanceof CompletionException && failure.getCause() != null) {
+                failure = failure.getCause();
+            }
             try {
                 close();
             } catch (RuntimeException cleanupFailure) {
@@ -386,7 +393,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 ? remove : setInstanceState(remove, InstanceState.DELETING);
 
         try {
-            deleteReservedInstance(reserved).join();
+            deleteReservedInstance(reserved, false).join();
         } catch (CompletionException error) {
             throw operationFailure(error);
         }
@@ -395,10 +402,15 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         return remove;
     }
 
-    private CompletableFuture<Void> deleteReservedInstance(Instance instance) {
+    private CompletableFuture<Void> deleteReservedInstance(Instance instance, boolean recovery) {
         // Keep DELETING after either failure: backend deletion may already have taken effect.
         return invokeBackend(() -> computeBackend.delete(instance))
-                .thenCompose(ignored -> instanceStore.delete(instance));
+                .thenCompose(ignored -> {
+                    if (recovery) {
+                        requireRecoveryActive();
+                    }
+                    return instanceStore.delete(instance);
+                });
     }
 
     @Override
@@ -666,14 +678,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         );
     }
 
-    private CompletableFuture<Void> reconcileExistingInstances(long deadlineNanos) {
+    private void requireRecoveryActive() {
+        requireOpen();
+        if (System.nanoTime() - startupDeadlineNanos >= 0) {
+            throw new CompletionException(new TimeoutException("Startup reconciliation deadline expired"));
+        }
+    }
+
+    private CompletableFuture<Void> reconcileExistingInstances() {
+        requireRecoveryActive();
         return instanceStore.list().thenCompose(instances -> {
-            if (closed) {
-                return CompletableFuture.failedFuture(new CancellationException("Instance service is closed"));
-            }
-            if (System.nanoTime() - deadlineNanos >= 0) {
-                return CompletableFuture.failedFuture(new TimeoutException("Startup reconciliation deadline expired"));
-            }
+            requireRecoveryActive();
             if (instances.isEmpty()) {
                 return CompletableFuture.completedFuture(null);
             }
@@ -681,12 +696,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             CompletableFuture<Void> recovery = CompletableFuture.completedFuture(null);
             for (Instance instance : instances) {
                 recovery = recovery.thenCompose(ignored -> {
-                    if (closed) {
-                        return CompletableFuture.failedFuture(new CancellationException("Instance service is closed"));
-                    }
-                    if (System.nanoTime() - deadlineNanos >= 0) {
-                        return CompletableFuture.failedFuture(new TimeoutException("Startup reconciliation deadline expired"));
-                    }
+                    requireRecoveryActive();
                     ComputeStatus status = statuses.getOrDefault(instance.id(), ComputeStatus.MISSING);
                     return reconcileInstance(instance, status);
                 });
@@ -702,7 +712,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             case STARTING -> reconcileStarting(instance, status);
             case STOPPING -> reconcileStopping(instance, status);
             case MISSING -> reconcileMissing(instance, status);
-            case DELETING -> deleteReservedInstance(instance);
+            case DELETING -> deleteReservedInstance(instance, true);
         };
     }
 
@@ -711,9 +721,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             return CompletableFuture.completedFuture(null);
         }
         return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STARTING).build())
-                .thenCompose(reserved -> closed
-                        ? CompletableFuture.completedFuture(null)
-                        : reconcileStarting(reserved, status));
+                .thenCompose(reserved -> {
+                    requireRecoveryActive();
+                    return reconcileStarting(reserved, status);
+                });
     }
 
     private CompletableFuture<Void> reconcileStopped(Instance instance, ComputeStatus status) {
@@ -721,16 +732,20 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             return CompletableFuture.completedFuture(null);
         }
         return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STOPPING).build())
-                .thenCompose(reserved -> closed
-                        ? CompletableFuture.completedFuture(null)
-                        : reconcileStopping(reserved, status));
+                .thenCompose(reserved -> {
+                    requireRecoveryActive();
+                    return reconcileStopping(reserved, status);
+                });
     }
 
     private CompletableFuture<Void> reconcileToRunning(Instance instance, ComputeStatus status) {
         switch (status) {
             case MISSING -> {
                 return createInstance(instance)
-                        .thenCompose(ignored -> computeBackend.start(instance));
+                        .thenCompose(ignored -> {
+                            requireRecoveryActive();
+                            return computeBackend.start(instance);
+                        });
             }
             case STOPPED -> {
                 return computeBackend.start(instance);
