@@ -72,11 +72,49 @@ public final class InstanceHandlers {
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceV1.class)))
     public void getV1(@NotNull Context ctx) {
         var caller = AuthContext.require(ctx);
+        ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(pathId(ctx), null))));
+    }
+
+    private static String pathId(Context ctx) {
         String id = ctx.pathParam("instanceId");
         if (!INSTANCE_ID.matcher(id).matches()) {
             throw invalidField("instanceId");
         }
-        ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(id, null))));
+        return id;
+    }
+
+    private static String lifecycleTarget(Context ctx) {
+        if (ctx.queryString() != null || ctx.bodyAsBytes().length != 0) {
+            throw invalidField("request");
+        }
+        return pathId(ctx);
+    }
+
+    @OpenApi(summary = "Start an instance by ID", operationId = "startInstanceV1",
+            path = "/v1/instances/{instanceId}/start", methods = HttpMethod.POST, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "202"))
+    public void startV1(@NotNull Context ctx) {
+        service.startById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(202);
+    }
+
+    @OpenApi(summary = "Stop an instance by ID", operationId = "stopInstanceV1",
+            path = "/v1/instances/{instanceId}/stop", methods = HttpMethod.POST, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "202"))
+    public void stopV1(@NotNull Context ctx) {
+        service.stopById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(202);
+    }
+
+    @OpenApi(summary = "Delete an instance by ID", operationId = "deleteInstanceV1",
+            path = "/v1/instances/{instanceId}", methods = HttpMethod.DELETE, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteV1(@NotNull Context ctx) {
+        service.deleteById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(204);
     }
 
     @OpenApi(summary = "List visible instances in ascending ID order", operationId = "listInstancesV1",

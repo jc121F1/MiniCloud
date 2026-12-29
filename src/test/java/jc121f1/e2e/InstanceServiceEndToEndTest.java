@@ -523,6 +523,41 @@ class InstanceServiceEndToEndTest {
         }
     }
 
+    @Order(110)
+    @Nested class V1LifecycleBlock {
+        @Test
+        void generatedClientMutatesOnlyTheExactResource() throws Exception {
+            String name = "i-" + UUID.randomUUID();
+            var created = instanceApi.createInstanceV1(new CreateInstanceRequest().name(name).cpu(1).memory(32));
+            String id = created.getId();
+            boolean deleted = false;
+            try {
+                waitForState(id, InstanceState.RUNNING);
+                Assertions.assertThatExceptionOfType(ApiException.class)
+                        .isThrownBy(() -> instanceApi.deleteInstanceV1(name))
+                        .satisfies(error -> Assertions.assertThat(error.getCode()).isEqualTo(404));
+                Assertions.assertThat(instanceApi.stopInstanceV1WithHttpInfo(id).getStatusCode()).isEqualTo(202);
+                waitForState(id, InstanceState.STOPPED);
+                Assertions.assertThat(instanceApi.startInstanceV1WithHttpInfo(id).getStatusCode()).isEqualTo(202);
+                waitForState(id, InstanceState.RUNNING);
+                Assertions.assertThat(instanceApi.deleteInstanceV1WithHttpInfo(id).getStatusCode()).isEqualTo(204);
+                deleted = true;
+                Assertions.assertThatExceptionOfType(ApiException.class)
+                        .isThrownBy(() -> instanceApi.describeInstanceV1(id))
+                        .satisfies(error -> Assertions.assertThat(error.getCode()).isEqualTo(404));
+            } finally {
+                if (!deleted) {
+                    instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(id));
+                }
+            }
+        }
+
+        private void waitForState(String id, InstanceState state) {
+            Awaitility.await().atMost(ASYNC_OPERATION_TIMEOUT).pollInterval(ASYNC_OPERATION_POLL_INTERVAL)
+                    .until(() -> instanceApi.describeInstanceV1(id).getState() == state);
+        }
+    }
+
     @SneakyThrows
     private void assertInstanceStateEventually(InstanceState expectedState) {
         Awaitility.await("instance " + instanceId + " to become " + expectedState)

@@ -288,6 +288,73 @@ class InstanceAuthzIntegrationTest {
     }
 
     @Test
+    void v1LifecycleUsesOnlyThePathIdAndNeverReturnsInstanceConfiguration() throws Exception {
+        String path = "/v1/instances/" + FIRST.id();
+        Mockito.when(instances.get(FIRST.id(), true)).thenReturn(found(FIRST));
+        var started = send("POST", path + "/start", "", "owner-token");
+        Assertions.assertThat(started.statusCode()).isEqualTo(202);
+        Assertions.assertThat(started.body()).isEmpty();
+        Mockito.verify(backend).start(Mockito.any());
+        Mockito.when(instances.get(FIRST.id(), true)).thenReturn(found(FIRST.toBuilder()
+                .state(InstanceState.RUNNING).build()));
+        var stopped = send("POST", path + "/stop", "", "owner-token");
+        Assertions.assertThat(stopped.statusCode()).isEqualTo(202);
+        Assertions.assertThat(stopped.body()).isEmpty();
+        Mockito.verify(backend).stop(Mockito.any());
+        var deleted = send("DELETE", path, "", "owner-token");
+        Assertions.assertThat(deleted.statusCode()).isEqualTo(204);
+        Assertions.assertThat(deleted.body()).isEmpty();
+        Mockito.verify(backend).delete(Mockito.any());
+        Mockito.verify(instances).delete(Mockito.any());
+        Mockito.verify(instances, Mockito.never()).getByName(Mockito.anyString());
+    }
+
+    @Test
+    void v1NeverFallsBackToAnIdShapedNameOrAcceptsConflictingTargets() throws Exception {
+        String missing = "i-missing";
+        Mockito.when(instances.get(missing, true)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+        Mockito.when(instances.getByName(missing)).thenReturn(found(FIRST.toBuilder().name(missing).build()));
+        for (String suffix : List.of("/start", "/stop", "")) {
+            String method = suffix.isEmpty() ? "DELETE" : "POST";
+            String path = "/v1/instances/" + missing + suffix;
+            Assertions.assertThat(send(method, path, "", "owner-token").statusCode()).isEqualTo(404);
+            Assertions.assertThat(send(method, path, idBody(FIRST), "owner-token").statusCode()).isEqualTo(400);
+            Assertions.assertThat(send(method, path + "?name=first", "", "owner-token").statusCode()).isEqualTo(400);
+            var invalid = send(method, "/v1/instances/first" + suffix, "", "owner-token");
+            Assertions.assertThat(invalid.statusCode()).isEqualTo(400);
+            Assertions.assertThat(invalid.body()).contains("instanceId");
+        }
+        Mockito.verify(instances, Mockito.never()).getByName(Mockito.anyString());
+        Mockito.verify(instances, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(backend);
+    }
+
+    @Test
+    void v1EnforcesActionAndOwnershipBeforeCheckingState() throws Exception {
+        Mockito.when(instances.get(FIRST.id(), true)).thenReturn(found(FIRST));
+        Mockito.when(instances.get(FOREIGN.id(), true)).thenReturn(found(FOREIGN));
+        String path = "/v1/instances/" + FIRST.id();
+        for (String suffix : List.of("/start", "/stop", "")) {
+            String method = suffix.isEmpty() ? "DELETE" : "POST";
+            Assertions.assertThat(send(method, path + suffix, "", null).statusCode()).isEqualTo(401);
+            Assertions.assertThat(send(method, path + suffix, "", "member-token").statusCode()).isEqualTo(403);
+            Assertions.assertThat(send(method, "/v1/instances/" + FOREIGN.id() + suffix, "", "owner-token")
+                    .statusCode()).isEqualTo(403);
+        }
+        Assertions.assertThat(send("POST", path + "/stop", "", "owner-token").statusCode()).isEqualTo(409);
+        Mockito.verifyNoInteractions(backend);
+        attach("u-member", Session.SubjectType.USER, policy("p-start", PolicyDocument.Effect.ALLOW,
+                "instance:Start", resource(FIRST)));
+        var response = send("POST", path + "/start", "", "member-token");
+        Assertions.assertThat(response.statusCode()).isEqualTo(202);
+        Assertions.assertThat(response.body()).isEmpty();
+        Assertions.assertThat(send("GET", path, "", "member-token").statusCode()).isEqualTo(403);
+        attachments.clear();
+        Assertions.assertThat(send("POST", path + "/start", "", "member-token").statusCode()).isEqualTo(403);
+        Mockito.verify(backend).start(Mockito.any());
+    }
+
+    @Test
     void ownerCanUseEveryInstanceOperation() throws Exception {
         var listed = send("GET", "/instances", "", "owner-token");
         Assertions.assertThat(listed.statusCode()).isEqualTo(200);
