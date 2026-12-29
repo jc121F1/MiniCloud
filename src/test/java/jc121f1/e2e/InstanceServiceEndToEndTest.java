@@ -424,6 +424,26 @@ class InstanceServiceEndToEndTest {
             checkPort(port);
         }
 
+        private void checkRestartWithBusyPort(int assigned) throws Exception {
+            String name = "MiniCloud-" + instanceId;
+            String original = dockerClient.inspectContainerCmd(name).exec().getId();
+            instanceApi.stopInstanceWithHttpInfo(new StopInstanceRequest().instanceId(instanceId));
+            assertInstanceStateEventually(InstanceState.STOPPED);
+            var restart = new StartInstanceRequest().instanceId(instanceId);
+            try (var other = new ServerSocket()) {
+                other.setReuseAddress(true);
+                other.bind(new InetSocketAddress("127.0.0.1", assigned));
+                Assertions.assertThatExceptionOfType(ApiException.class)
+                        .isThrownBy(() -> instanceApi.startInstanceWithHttpInfo(restart))
+                        .satisfies(exception -> Assertions.assertThat(exception.getCode()).isEqualTo(409));
+                assertInstanceStateEventually(InstanceState.STOPPED);
+            }
+            instanceApi.startInstanceWithHttpInfo(restart);
+            assertInstanceStateEventually(InstanceState.RUNNING);
+            Assertions.assertThat(dockerClient.inspectContainerCmd(name).exec().getId()).isEqualTo(original);
+            // The caller must also inspect the live mapping and exchange bytes after retry.
+        }
+
         private void checkPort(Integer requestedPort) throws Exception {
             var request = new CreateInstanceRequest().cpu(1).memory(32).name("echo-" + UUID.randomUUID())
                     .clientToken(UUID.randomUUID().toString()).containerPort(8123).hostPort(requestedPort)
@@ -440,6 +460,7 @@ class InstanceServiceEndToEndTest {
                 Assertions.assertThat(assigned).isBetween(1024, 65535);
                 if (requestedPort != null) {
                     Assertions.assertThat(assigned).isEqualTo(requestedPort);
+                    checkRestartWithBusyPort(assigned);
                 }
                 var bindings = dockerClient.inspectContainerCmd("MiniCloud-" + instanceId)
                         .exec().getNetworkSettings().getPorts().getBindings();
