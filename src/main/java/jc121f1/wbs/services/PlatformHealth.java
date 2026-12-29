@@ -16,7 +16,9 @@ final class PlatformHealth {
     enum Probe implements RouteRole { LOCAL }
 
     private final Runnable dependencies;
-    private CompletableFuture<Boolean> active;
+    private Attempt active;
+
+    private record Attempt(long deadline, CompletableFuture<Void> finished) { }
 
     PlatformHealth(InstanceWebServiceComponent component) {
         this(() -> {
@@ -46,7 +48,13 @@ final class PlatformHealth {
 
     boolean ready(long timeoutMillis) {
         try {
-            return check().get(timeoutMillis, TimeUnit.MILLISECONDS);
+            Attempt attempt = check(timeoutMillis);
+            long remaining = attempt.deadline() - System.nanoTime();
+            if (remaining <= 0) {
+                return false;
+            }
+            attempt.finished().get(remaining, TimeUnit.NANOSECONDS);
+            return attempt.deadline() - System.nanoTime() > 0;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
@@ -55,14 +63,12 @@ final class PlatformHealth {
         }
     }
 
-    private synchronized CompletableFuture<Boolean> check() {
+    private synchronized Attempt check(long timeoutMillis) {
         // Keep a timed-out operation in flight until the underlying SDK finishes. Repeated
         // probes cannot pile up work or replace a still-running call with another one.
-        if (active == null || active.isDone()) {
-            active = CompletableFuture.supplyAsync(() -> {
-                dependencies.run();
-                return true;
-            }, Thread::startVirtualThread);
+        if (active == null || active.finished().isDone()) {
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+            active = new Attempt(deadline, CompletableFuture.runAsync(dependencies, Thread::startVirtualThread));
         }
         return active;
     }

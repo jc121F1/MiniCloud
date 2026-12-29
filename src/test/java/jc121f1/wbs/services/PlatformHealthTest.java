@@ -13,6 +13,7 @@ import jc121f1.wbs.handlers.RootHandler;
 import jc121f1.wbs.handlers.auth.AuthenticateHandler;
 import jc121f1.wbs.handlers.instance.InstanceHandlers;
 import org.assertj.core.api.Assertions;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -37,12 +38,16 @@ class PlatformHealthTest {
         });
         try {
             Assertions.assertThat(health.ready(100)).isFalse();
-            Assertions.assertThat(health.ready(100)).isFalse();
+            // A later caller must not restart the deadline on the original dependency checks.
+            CompletableFuture.delayedExecutor(150, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .execute(() -> gate.complete(null));
+            Assertions.assertThat(health.ready(1000)).isFalse();
             Assertions.assertThat(calls.get()).isOne();
         } finally {
             gate.complete(null);
         }
-        Assertions.assertThat(health.ready(1000)).isTrue();
+        Awaitility.await().atMost(Duration.ofSeconds(3)).until(() -> health.ready(1000));
+        Assertions.assertThat(calls.get()).isEqualTo(2);
     }
 
     @Test
