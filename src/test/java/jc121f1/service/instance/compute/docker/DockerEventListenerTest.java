@@ -237,6 +237,8 @@ public class DockerEventListenerTest {
 
             CompletableFuture<Event> afterReconnect = eventListener.waitFor(CONTAINER_ID, EventAction.START);
             captor.getAllValues().get(0).onNext(Mockito.mock(Event.class));
+            captor.getAllValues().get(0).onComplete();
+            captor.getAllValues().get(0).onError(new IOException("obsolete failure"));
             Assertions.assertThat(afterReconnect).isNotDone();
             Event recoveredEvent = event(CONTAINER_ID, "start");
             captor.getAllValues().get(1).onNext(recoveredEvent);

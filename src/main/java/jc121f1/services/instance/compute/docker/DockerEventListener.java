@@ -159,11 +159,15 @@ public class DockerEventListener implements AutoCloseable {
     }
 
     private void streamFailed(long failedGeneration, Throwable failure) {
-        if (closed.get() || failedGeneration != generation) {
-            return;
+        Map<EventKey, CompletableFuture<Event>> failedWaits;
+        synchronized (this) {
+            if (closed.get() || failedGeneration != generation || !terminalFailure.compareAndSet(null, failure)) {
+                return;
+            }
+            failedWaits = Map.copyOf(pendingEvents);
+            pendingEvents.clear();
         }
-        terminalFailure.set(failure);
-        pendingEvents.forEach((key, future) -> future.completeExceptionally(failure));
+        // Completion can synchronously inspect Docker. Allow reconnect even if inspection blocks.
         if (reconnectScheduled.compareAndSet(false, true)) {
             long delay = reconnectDelayMillis;
             reconnectDelayMillis = Math.min(maximumReconnectDelayMillis, Math.max(delay + 1, delay * 2));
@@ -182,9 +186,10 @@ public class DockerEventListener implements AutoCloseable {
                 reconnectScheduled.set(false);
             }
         }
+        failedWaits.values().forEach(future -> future.completeExceptionally(failure));
     }
 
-    public CompletableFuture<Event> waitFor(
+    public synchronized CompletableFuture<Event> waitFor(
             String containerId,
             EventAction action
     ) {
