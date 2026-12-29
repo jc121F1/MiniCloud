@@ -34,3 +34,18 @@ $env:DynamoDbLocalAvailable = "True"
 ```
 
 Do not proceed beyond this checkpoint until the user reports results.
+
+## Periodic Docker reconciliation (MC-003)
+
+After startup recovery, a single daemon thread waits 60 seconds between passes. Set the JVM property `-Dminicloud.instance.reconcile-interval-seconds=5` for a five-second delay or use zero to disable periodic work. Negative values fail initialization. Shutdown cancels the timer and interrupts the coordinator. Already issued SDK calls can finish. Shutdown issues no workload stop or removal commands.
+
+Each pass scans metadata, lists all Docker containers again and strongly reads the current row by ID. A matching `minicloud.instance-id` label and canonical `/MiniCloud-<id>` name must agree. Duplicate identities, name collisions and unknown Docker states are skipped. An orphan with no row loses its cached mapping and emits a quarantine event on each observation. It remains untouched in Docker. A returning row can recover the mapping on the next pass.
+
+| Metadata | Docker observation | Repair |
+| --- | --- | --- |
+| RUNNING or STARTING | absent, stopped or running | Recreate only if absent, start if needed and finalize RUNNING. |
+| STOPPED or STOPPING | running, stopped or absent | Stop if running and finalize STOPPED. Record MISSING if absent. |
+| DELETING | present or absent | Finish an explicitly reserved deletion, then conditionally delete metadata. |
+| MISSING | any | Retain the health decision. No automatic restart. |
+
+Stable rows reserve the transition before issuing a command. Every metadata write checks the previous revision. A pass skips IDs with live operations at any point from the start of its snapshot through its claim. A concurrent lifecycle mutation during a repair can receive a retryable conflict. No locks are held across SDK calls. Inventory failures defer the pass. Failed reads or repairs defer that ID, retaining uncertain reservations. The same single-controller assumption and client timeouts as startup recovery apply. Each completed repair emits an `InstanceRepairEvent` and log entry with the ID, intent, observation, action and result. No API schema or storage migration is required.
