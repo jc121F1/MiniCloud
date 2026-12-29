@@ -349,8 +349,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void start(Instance createdInstance) {
-        observeOperation(createdInstance, invokeBackend(() -> createInstance(createdInstance))
-                .thenCompose(ignored -> computeBackend.start(createdInstance)), InstanceState.RUNNING);
+        observeOperation(createdInstance, () -> createInstance(createdInstance)
+                .thenCompose(ignored -> {
+                    requireOpen();
+                    return computeBackend.start(createdInstance);
+                }), InstanceState.RUNNING);
     }
 
     @Override
@@ -393,7 +396,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 ? remove : setInstanceState(remove, InstanceState.DELETING);
 
         try {
-            deleteReservedInstance(reserved, false).join();
+            trackOperation(() -> deleteReservedInstance(reserved, false)).join();
         } catch (CompletionException error) {
             throw operationFailure(error);
         }
@@ -408,6 +411,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 .thenCompose(ignored -> {
                     if (recovery) {
                         requireRecoveryActive();
+                    } else {
+                        requireOpen();
                     }
                     return instanceStore.delete(instance);
                 });
@@ -468,7 +473,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void startInstance(Instance instance) {
-        observeOperation(instance, invokeBackend(() -> computeBackend.start(instance)), InstanceState.RUNNING);
+        observeOperation(instance, () -> computeBackend.start(instance), InstanceState.RUNNING);
     }
 
     private void authorize(AuthenticatedSession caller, InstanceAction action, Instance instance) {
@@ -490,7 +495,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void stopInstance(Instance instance) {
-        observeOperation(instance, invokeBackend(() -> computeBackend.stop(instance)), InstanceState.STOPPED);
+        observeOperation(instance, () -> computeBackend.stop(instance), InstanceState.STOPPED);
     }
 
     private CompletableFuture<Void> invokeBackend(Supplier<CompletableFuture<Void>> operation) {
@@ -501,23 +506,33 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         }
     }
 
-    private CompletableFuture<Void> observeOperation(
-            Instance instance, CompletableFuture<Void> operation, InstanceState success) {
-        return observeOperation(instance, operation, success, false);
+    private CompletableFuture<Void> trackOperation(Supplier<CompletableFuture<Void>> operation) {
+        CompletableFuture<Void> marker = new CompletableFuture<>();
+        synchronized (this) {
+            requireOpen();
+            inFlightOperations.add(marker);
+        }
+        // Register before dispatch, without holding the shutdown lock during backend or store calls.
+        try {
+            return operation.get().whenComplete((ignored, error) -> {
+                marker.complete(null);
+                inFlightOperations.remove(marker);
+            });
+        } catch (RuntimeException | Error failure) {
+            marker.complete(null);
+            inFlightOperations.remove(marker);
+            throw failure;
+        }
+    }
+
+    private void observeOperation(
+            Instance instance, Supplier<CompletableFuture<Void>> operation, InstanceState success) {
+        trackOperation(() -> observeOperation(instance, invokeBackend(operation), success, false));
     }
 
     private CompletableFuture<Void> observeOperation(
             Instance instance, CompletableFuture<Void> operation, InstanceState success, boolean startupRecovery) {
-        CompletableFuture<Void> drainMarker = null;
-        if (!startupRecovery) {
-            synchronized (this) {
-                if (!closed) {
-                    drainMarker = new CompletableFuture<>();
-                    inFlightOperations.add(drainMarker);
-                }
-            }
-        }
-        CompletableFuture<Void> observed = operation.handle((ignored, error) -> {
+        return operation.handle((ignored, error) -> {
             if (closed || (startupRecovery && System.nanoTime() - startupDeadlineNanos >= 0)) {
                 // Shutdown or the startup deadline may end coordination while Docker work is still in flight.
                 // Leave the reservation for startup reconciliation instead of guessing its outcome.
@@ -557,14 +572,6 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             }
             return null;
         });
-        if (drainMarker != null) {
-            CompletableFuture<Void> marker = drainMarker;
-            observed.whenComplete((ignored, error) -> {
-                marker.complete(null);
-                inFlightOperations.remove(marker);
-            });
-        }
-        return observed;
     }
 
     private void requireOpen() {
