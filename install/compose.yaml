@@ -40,7 +40,7 @@ services:
     volumes:
       - "${MC_HOME:?}/control.jar:/control.jar:ro"
       - /var/run/docker.sock:/var/run/docker.sock
-    command: java -jar /control.jar
+    command: java -Dminicloud.instance.allowed-images=${MC_ALLOWED_IMAGES:-jc121f1/alpine} -jar /control.jar
     ports:
       - "127.0.0.1:7070:7070"
       - "127.0.0.1:7071:7071"

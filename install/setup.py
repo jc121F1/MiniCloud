@@ -1,4 +1,5 @@
 """Install or resume the trusted single-host development deployment."""
+import argparse
 import fcntl
 import getpass
 import hashlib
@@ -6,6 +7,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home() / ".local/share/minicloud-dev"
 STATE = HOME / "installation.json"
 IMAGE = "eclipse-temurin:25-jdk"
+DEFAULT_WORKLOAD = "jc121f1/alpine"
 
 
 def docker(*args, timeout=30, stdin=None):
@@ -66,8 +69,8 @@ def api(port, path, body=None, token=None):
         conn.close()
 
 
-def start(project, uid):
-    os.environ.update(MC_HOME=str(HOME), MC_UID=uid)
+def start(project, uid, images=()):
+    os.environ.update(MC_HOME=str(HOME), MC_UID=uid, MC_ALLOWED_IMAGES=",".join([DEFAULT_WORKLOAD, *images]))
     compose = ("compose", "--env-file", "/dev/null", "-p", project,
                "-f", str(ROOT / "install/compose.yaml"))
     if "control" not in docker(*compose, "ps", "--services", "--status", "running").splitlines():
@@ -172,7 +175,11 @@ def claim(state, email, password):
     print("Owner verified, instances accessible.", *owner)
 
 
-def install():
+def install(images=()):
+    for image in images:
+        # The same shape as the control plane accepts, limited to content that cannot move.
+        if not re.fullmatch(r"[a-z0-9][a-z0-9._/-]*(:[0-9]+/[a-z0-9._/-]+)?@sha256:[a-f0-9]{64}", image):
+            sys.exit(f"Approve a pinned image as repository@sha256:digest, not {image!r}.")
     if not shutil.which("docker"):
         sys.exit("Install Docker Engine and Compose v2.")
     info = docker("info", "--format", "{{json .SecurityOptions}}")
@@ -199,7 +206,11 @@ def install():
         data.mkdir(exist_ok=True)
         with tempfile.TemporaryFile(dir=data):
             pass
-        start(state["project"], uid)
+        approved = sorted({*state.get("images", []), *images})
+        if approved != state.get("images", []):
+            state["images"] = approved
+            save(state)
+        start(state["project"], uid, approved)
         email = input("Owner email: ").strip()
         password = getpass.getpass("Owner password: ") if sys.stdin.isatty() else input()
         if not email or not password.strip():
@@ -208,7 +219,10 @@ def install():
 
 
 if __name__ == "__main__":
+    options = argparse.ArgumentParser(description=__doc__)
+    options.add_argument("--allow-image", action="append", default=[], metavar="REPOSITORY@SHA256",
+                         help="also approve this pinned workload image; repeatable and remembered")
     try:
-        install()
+        install(options.parse_args().allow_image)
     except (subprocess.SubprocessError, OSError, ValueError, KeyError, EOFError, http.client.HTTPException) as error:
         sys.exit(f"Setup failed ({error}). Check local Docker, metadata, ports and writable storage at {HOME}.")

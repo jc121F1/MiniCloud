@@ -1,0 +1,8 @@
+{
+  "name": "hello",
+  "image": "registry.example/hello@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "cpu": 1,
+  "memory": 64,
+  "env": {"BUILD_NAME": "demo"},
+  "containerPort": 8080
+}

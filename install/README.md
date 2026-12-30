@@ -18,6 +18,20 @@ the account, signs in and calls `GET /v1/instances`. Success prints only the
 owner and account IDs. Repeating the command signs in and lists again.
 The installer does not change normal registration or grant a global admin role.
 
+To let accounts launch your own image, approve its registry digest. The
+installer remembers approvals and restarts only the control plane.
+
+```sh
+python3 install/setup.py --allow-image registry.example/hello@sha256:<digest>
+```
+
+Approvals only add up. There is no command to withdraw one yet.
+
+Then use the [command-line client](../client/README.md) to deploy. A control.jar
+cached by an earlier version accepts the approval but has no diagnostics route,
+so `logs` and failure diagnostics do not work until you refresh it. The steps
+are at the end of this guide.
+
 For a separate login and protected list, from the checkout run
 
 ```sh
