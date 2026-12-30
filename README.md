@@ -128,7 +128,7 @@ Use the v1 routes for new clients. The unversioned endpoints remain available fo
 
 Reading process output needs `instance:ReadLogs` on the instance. `instance:Describe` does not include it. Account owners have it, and so does any policy that allows `instance:*` on the instance.
 
-`tail` limits the response to the newest 1 to 1000 records (default 100). `since` is an inclusive RFC 3339 UTC time. A response holds at most 256 KiB of output. `truncated` reports that older records were left out. Docker splits lines longer than 16 KiB into several records.
+`tail` limits the response to the newest 1 to 1000 records (default 100). `since` is an inclusive RFC 3339 UTC time. A response holds at most 256 KiB of output. `truncated` reports that older records were left out. Docker splits lines longer than 16 KiB into several records. A non-ASCII character at such a split is replaced.
 
 ```json
 {"instanceId":"i-...","outcome":"EXITED","exitCode":17,"logsAvailable":true,"truncated":false,
