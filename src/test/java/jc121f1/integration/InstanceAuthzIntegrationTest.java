@@ -13,6 +13,7 @@ import jc121f1.model.auth.dao.User;
 import jc121f1.model.authz.Policy;
 import jc121f1.model.authz.PolicyDocument;
 import jc121f1.model.authz.PrincipalReference;
+import jc121f1.model.instance.InstanceDiagnostics;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
@@ -31,6 +32,7 @@ import jc121f1.services.authz.exceptions.AuthorizationStoreException;
 import jc121f1.services.authz.store.PolicyStore;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.DiagnosticsReader;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
 import jc121f1.services.instance.store.InstanceStore;
@@ -50,6 +52,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,7 +74,8 @@ class InstanceAuthzIntegrationTest {
     private final CredentialStore credentials = Mockito.mock(CredentialStore.class);
     private final PolicyStore policies = Mockito.mock(PolicyStore.class);
     private final InstanceStore instances = Mockito.mock(InstanceStore.class);
-    private final ComputeBackend backend = Mockito.mock(ComputeBackend.class);
+    private final ComputeBackend backend = Mockito.mock(ComputeBackend.class,
+            Mockito.withSettings().extraInterfaces(DiagnosticsReader.class));
     private final Map<PrincipalReference, List<Policy>> attachments = new ConcurrentHashMap<>();
     private final List<AuthorizationAuditEvent> auditEvents = new CopyOnWriteArrayList<>();
     private final AtomicReference<Credential> credential = new AtomicReference<>(Credential.builder()
@@ -378,6 +382,49 @@ class InstanceAuthzIntegrationTest {
         Mockito.verify(backend).delete(Mockito.any());
         Mockito.verify(instances).delete(Mockito.any());
         Mockito.verify(instances, Mockito.never()).getByName(Mockito.anyString());
+    }
+
+    @Test
+    void v1DiagnosticsNeedTheirOwnGrantAndValidBounds() throws Exception {
+        DiagnosticsReader reader = (DiagnosticsReader) backend;
+        for (Instance row : List.of(FIRST, FOREIGN)) {
+            Mockito.when(instances.get(row.id(), true)).thenReturn(found(row));
+        }
+        Mockito.when(reader.readDiagnostics(Mockito.any(), Mockito.anyInt(), Mockito.any())).thenReturn(
+                InstanceDiagnostics.withLogs(FIRST.id(), InstanceDiagnostics.Outcome.EXITED, 17, false,
+                        List.of(new InstanceDiagnostics.LogEntry("2026-12-30T10:00:01Z", "stderr", "log-marker"))));
+        String path = "/v1/instances/" + FIRST.id() + "/diagnostics";
+        checkError(send("GET", path, "", null), 401, false);
+        attach("u-member", Session.SubjectType.USER, policy("p-describe", PolicyDocument.Effect.ALLOW,
+                "instance:Describe", resource(FIRST)));
+        var denied = send("GET", path, "", "member-token");
+        checkError(denied, 403, false);
+        Assertions.assertThat(denied.body()).doesNotContain("log-marker", "EXITED", "17");
+        checkError(send("GET", "/v1/instances/" + FOREIGN.id() + "/diagnostics", "", "owner-token"), 403, false);
+        for (String query : List.of("tail=0", "tail=1001", "tail=x", "tail=1&tail=2", "since=yesterday",
+                "since=1969-12-31T23:59:59Z", "since=2100-01-01T00:00:00Z")) {
+            checkError(send("GET", path + "?" + query, "", "owner-token"), 400, false);
+        }
+        Mockito.verifyNoInteractions(backend);
+
+        attach("u-member", Session.SubjectType.USER, policy("p-logs", PolicyDocument.Effect.ALLOW,
+                "instance:ReadLogs", resource(FIRST)));
+        var allowed = send("GET", path + "?tail=5&since=2026-12-30T10:00:00.5Z", "", "member-token");
+        Assertions.assertThat(allowed.statusCode()).isEqualTo(200);
+        Assertions.assertThat(requestId(allowed)).isNotBlank();
+        Assertions.assertThat(allowed.headers().firstValue("Cache-Control")).contains("no-store");
+        var body = new ObjectMapper().readTree(allowed.body());
+        Assertions.assertThat(body.path("outcome").asText()).isEqualTo("EXITED");
+        Assertions.assertThat(body.path("exitCode").asInt()).isEqualTo(17);
+        Assertions.assertThat(body.path("entries").path(0).path("message").asText()).isEqualTo("log-marker");
+        Mockito.verify(reader).readDiagnostics(FIRST, 5, Instant.parse("2026-12-30T10:00:00.5Z"));
+        checkError(send("GET", "/v1/instances/" + FIRST.id(), "", "member-token"), 403, false);
+        Assertions.assertThat(send("GET", path, "", "owner-token").statusCode()).isEqualTo(200);
+        Mockito.verify(reader).readDiagnostics(FIRST, 100, null);
+
+        Mockito.when(reader.readDiagnostics(Mockito.any(), Mockito.anyInt(), Mockito.any()))
+                .thenThrow(new IllegalStateException("synthetic-marker"));
+        checkError(send("GET", path, "", "owner-token"), 500, false);
     }
 
     @Test

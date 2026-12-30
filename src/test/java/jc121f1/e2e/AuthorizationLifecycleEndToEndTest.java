@@ -357,6 +357,97 @@ class AuthorizationLifecycleEndToEndTest {
                 .isEqualTo(firstId);
     }
 
+    /** MC-033: inspect and restart one instance, nothing else. */
+    @Test
+    void delegated_operator_can_only_inspect_and_restart_the_granted_instance() throws Exception {
+        String password = "p-" + suffix;
+        String ownerEmail = "delegation-owner-" + suffix + "@example.test";
+        String account = body(call(authApp, "POST", "/users/create",
+                Map.of("userEmail", ownerEmail, "password", password), null), 200).path("accountId").asText();
+        String ownerToken = login(ownerEmail, password);
+        String operatorEmail = "delegation-operator-" + suffix + "@example.test";
+        String operatorId = body(call(authApp, "POST", "/users/create", Map.of("userEmail", operatorEmail,
+                "password", password, "accountId", account), ownerToken), 200).path("userId").asText();
+        String operator = login(operatorEmail, password);
+        String foreignEmail = "delegation-foreign-" + suffix + "@example.test";
+        call(authApp, "POST", "/users/create", Map.of("userEmail", foreignEmail, "password", password), null);
+        String foreign = login(foreignEmail, password);
+        String granted = createV1("delegation-granted-" + suffix, ownerToken);
+        String hidden = createV1("delegation-hidden-" + suffix, ownerToken);
+        String outside = createV1("delegation-outside-" + suffix, foreign);
+        String path = "/v1/instances/" + granted;
+
+        status(call(instanceApp, "GET", "/v1/instances", null, operator), 403);
+        status(call(instanceApp, "GET", path, null, operator), 403);
+        String policy = createPolicy(ownerToken, document(
+                statement("ALLOW", "instance:List", accountResource(account)),
+                Map.of("effect", "ALLOW", "actions", List.of("instance:Describe", "instance:Start", "instance:Stop"),
+                        "resources", List.of(instanceResource(account, granted)))));
+        attach(ownerToken, policy, 1, account, operatorId, "USER");
+
+        // The hidden row must not consume a slot on a filtered page.
+        JsonNode page = body(call(instanceApp, "GET", "/v1/instances?limit=1", null, operator), 200);
+        Assertions.assertThat(page.findValuesAsText("id")).containsExactly(granted);
+        Assertions.assertThat(body(call(instanceApp, "GET", "/v1/instances?after=" + granted, null, operator), 200))
+                .isEmpty();
+        awaitState(path, "RUNNING", operator);
+        status(call(instanceApp, "POST", path + "/stop", null, operator), 202);
+        awaitState(path, "STOPPED", operator);
+        status(call(instanceApp, "POST", path + "/start", null, operator), 202);
+        awaitState(path, "RUNNING", operator);
+
+        int before = backend.created.size();
+        denied(call(instanceApp, "DELETE", path, null, operator));
+        denied(call(instanceApp, "GET", path + "/diagnostics", null, operator));
+        denied(call(instanceApp, "POST", "/v1/instances",
+                Map.of("name", "delegation-new-" + suffix, "cpu", 1, "memory", 1), operator));
+        status(call(authzApp, "GET", "/policies", null, operator), 403);
+        status(call(authzApp, "POST", "/policies/attach", Map.of("policyId", policy, "expectedRevision", 1,
+                "principal", principal(account, operatorId, "USER")), operator), 403);
+        for (String id : List.of(hidden, outside)) {
+            deniedEverywhere(id, operator);
+        }
+        deniedEverywhere(granted, foreign);
+        Assertions.assertThat(body(call(instanceApp, "GET", "/v1/instances", null, foreign), 200)
+                .findValuesAsText("id")).containsExactly(outside);
+        Assertions.assertThat(backend.created).hasSize(before).contains(granted, hidden, outside);
+        awaitState(path, "RUNNING", ownerToken);
+
+        // The same session loses access on its next request, including while an operation is half finished.
+        status(call(instanceApp, "POST", path + "/stop", null, operator), 202);
+        detach(ownerToken, policy, account, operatorId, "USER");
+        denied(call(instanceApp, "GET", "/v1/instances", null, operator));
+        deniedEverywhere(granted, operator);
+        awaitState(path, "STOPPED", ownerToken);
+    }
+
+    private String createV1(String name, String token) throws Exception {
+        return body(call(instanceApp, "POST", "/v1/instances", Map.of("name", name, "cpu", 1, "memory", 1), token), 200)
+                .path("id").asText();
+    }
+
+    private void awaitState(String path, String state, String token) {
+        Awaitility.await().atMost(Duration.ofSeconds(10)).until(() ->
+                state.equals(body(call(instanceApp, "GET", path, null, token), 200).path("state").asText()));
+    }
+
+    private void deniedEverywhere(String id, String token) throws Exception {
+        String path = "/v1/instances/" + id;
+        denied(call(instanceApp, "GET", path, null, token));
+        denied(call(instanceApp, "GET", path + "/diagnostics", null, token));
+        denied(call(instanceApp, "POST", path + "/stop", null, token));
+        denied(call(instanceApp, "POST", path + "/start", null, token));
+        denied(call(instanceApp, "DELETE", path, null, token));
+    }
+
+    private void denied(HttpResponse<String> response) throws Exception {
+        JsonNode error = body(response, 403);
+        Assertions.assertThat(error.path("message").asText()).isEqualTo("Access denied");
+        Assertions.assertThat(error.path("outcomeUnknown").asBoolean(true)).isFalse();
+        Assertions.assertThat(response.headers().firstValue("X-Request-ID"))
+                .contains(error.path("requestId").asText());
+    }
+
     private String login(String email, String password) throws Exception {
         Awaitility.await("new user email index to become visible").atMost(Duration.ofSeconds(10))
                 .until(() -> call(authApp, "POST", "/users/login",

@@ -161,6 +161,8 @@ Errors distinguish invalid authentication (401), permission denial (403), invali
 
 Instances carry a persisted `accountId` assigned from the authenticated caller when created. The field is excluded from client JSON and must never be read from a request when determining ownership. A submitted `accountId` on create is ignored. State transitions retain persisted ownership. Existing rows without an account ID need explicit migration before they can be authorized; they must not inherit an account from a caller-supplied value or a default.
 
+`instance:ReadLogs` covers process output, exit code and outcome through the v1 diagnostics route. Describe does not imply it. As with any registered action, existing `instance:*` statements on an instance include it, for both allow and deny.
+
 Public create, list, describe, start, stop, and delete calls enforce their corresponding `InstanceAction` inside `InstanceService`. Create's initial backend start is part of the create operation. Startup reconciliation and health events are internal maintenance work on stored instances, without an end-user request. The instance service calls the DI-provided audited `AuthorizationService` interface; the evaluator still depends only on action descriptors and resource references.
 
 The list operation requires `instance:List` on the caller's account resource. Its result includes only persisted instances owned by that account for which the caller also has `instance:Describe` on the concrete instance resource. A denied describe decision excludes that row; a storage failure aborts the list instead of returning a partial success. Thus an account-scoped list grant alone does not reveal instances covered by a per-instance deny or lacking a describe grant.

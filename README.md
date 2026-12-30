@@ -112,13 +112,31 @@ MiniCloud tries an anonymous pull for an approved reference missing from the hos
 
 The service is implemented using Javalin and listens on port **7070** by default.
 
-Use the v1 instance collection for new create, list and describe requests. The corresponding unversioned endpoints remain available for existing clients with no scheduled removal. Start, stop and delete still use the original routes.
+Use the v1 routes for new clients. The unversioned endpoints remain available for existing clients with no scheduled removal.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `POST` | `/v1/instances` | Create an instance with the same body and optional client token as `POST /instances` |
 | `GET` | `/v1/instances` | List a page of instances visible to the caller |
 | `GET` | `/v1/instances/{instanceId}` | Describe one instance by ID |
+| `GET` | `/v1/instances/{instanceId}/diagnostics` | Read the process outcome and recent output |
+| `POST` | `/v1/instances/{instanceId}/start` | Start an instance, 202 when accepted |
+| `POST` | `/v1/instances/{instanceId}/stop` | Stop an instance, 202 when accepted |
+| `DELETE` | `/v1/instances/{instanceId}` | Delete an instance, 204 when done |
+
+#### Diagnostics
+
+Reading process output needs `instance:ReadLogs` on the instance. `instance:Describe` does not include it. Account owners have it, and so does any policy that allows `instance:*` on the instance.
+
+`tail` limits the response to the newest 1 to 1000 records (default 100). `since` is an inclusive RFC 3339 UTC time. A response holds at most 256 KiB of output. `truncated` reports that older records were left out. Docker splits lines longer than 16 KiB into several records.
+
+```json
+{"instanceId":"i-...","outcome":"EXITED","exitCode":17,"logsAvailable":true,"truncated":false,
+ "guidance":"The process ended. Check its last log entries and exit code.",
+ "entries":[{"timestamp":"2026-12-30T10:00:01.2Z","stream":"stderr","message":"missing config"}]}
+```
+
+`outcome` is `NOT_STARTED`, `RUNNING`, `EXITED`, `OUT_OF_MEMORY`, `START_FAILED`, `NO_CONTAINER` or `IMAGE_MISMATCH`. Docker's own error text is never returned. An image that cannot be pulled is refused at create with field code `unavailable`, so it has no instance to diagnose. `logsAvailable` is false if the host's logging driver cannot be read. Output disappears when the instance is deleted.
 
 Legacy routes
 
