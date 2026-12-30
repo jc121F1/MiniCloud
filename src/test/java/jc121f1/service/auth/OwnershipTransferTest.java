@@ -1,6 +1,7 @@
 package jc121f1.service.auth;
 
 import jc121f1.annotations.MiniCloudTest;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.dagger.AuthorizationCatalogModule;
 import jc121f1.model.auth.api.request.TransferOwnershipRequest;
 import jc121f1.model.auth.dao.Account;
@@ -32,7 +33,6 @@ import jc121f1.services.authz.exceptions.AuthorizationStoreException;
 import jc121f1.services.authz.exceptions.PolicyConflictException;
 import jc121f1.services.authz.store.PolicyStore;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
-import jc121f1.services.instance.exceptions.ValidationException;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -133,7 +133,7 @@ class OwnershipTransferTest {
     @Test
     void rejects_invalid_or_foreign_target_and_records_failure() {
         Assertions.assertThatThrownBy(() -> service.transferOwnership(OWNER, new TransferOwnershipRequest(" ")))
-                .isInstanceOf(ValidationException.class);
+                .isInstanceOf(RequestValidationException.class);
         Mockito.when(users.get("u-foreign", true)).thenReturn(CompletableFuture.completedFuture(Optional.of(
                 User.builder().userId("u-foreign").accountId("a-2").build())));
         Assertions.assertThatThrownBy(() -> service.transferOwnership(OWNER, new TransferOwnershipRequest("u-foreign")))
