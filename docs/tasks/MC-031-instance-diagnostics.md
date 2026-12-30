@@ -1,26 +1,26 @@
 ---
 type: task
 id: MC-031
-status: approved
+status: done
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
+owner: coordinator
+assigned_to: coordinator
+ecosystem: "Claude Code"
 approval_record: "2026-12-30 Jack directly requested this work in the MiniCloud command-line handoff, covering MC-031 to MC-034 as written. No merge, deployment or MC-035 acceptance."
 depends_on: [MC-004]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
-verification_record: "2026-12-30 Full build with real Docker and DynamoDB Local passed 677 tests, 0 skipped. Human acceptance pending."
-acceptance_record: ""
-worktree_cleanup_record: ""
+files: [README.md, docs/authz-design.md, src/main/java/jc121f1/model/instance/InstanceDiagnostics.java, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/wbs/handlers/instance/InstanceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/e2e/InstanceServiceEndToEndTest.java, src/test/java/jc121f1/integration/InstanceAuthzIntegrationTest.java, src/test/java/jc121f1/service/authz/ActionRegistryTest.java, src/test/java/jc121f1/service/instance/compute/docker/DockerComputeBackendTest.java]
+branch: claude/MC-031-diagnostics
+base_commit: 1eed4530ba79fd4008bbceb8c6723156cd99bb6b
+worktree: C:/Users/jackc/projects/MiniCloud
+handoff_commit: b75fc031ccbf50455db1eab5b823ceb2900d95eb
+handoff_record: "2026-12-30 Handed off in PR 86 with the checks listed below."
+integration_commit: 36797aed1bf82643daf882a6fc3cca48645243bd
+verification_record: "2026-12-30 Full build with real Docker and DynamoDB Local passed 677 tests, 0 skipped. Accepted afterwards."
+acceptance_record: "2026-12-30 Jack accepted this card in chat after PR 86 merged."
+worktree_cleanup_record: "2026-12-30 Direct work in the primary clone, which stays open. The branch is retained."
 blocker: ""
 blocker_owner: ""
-next_action: "Owner closes MC-004, then the coordinator assigns review of the diagnostics pull request."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
@@ -50,7 +50,7 @@ Compatibility: adds `GET /v1/instances/{instanceId}/diagnostics` and the action 
 - [x] Record commands, results, skipped checks and any API or schema compatibility changes.
 
 ## Assignment
-Owner unassigned. Built as direct work from the dated request above. The card stays `approved` because prerequisite cards are not `done`, although their code is on main.
+Built by the coordinator as direct work from the dated request above.
 
 ## Blocker
 None.
@@ -66,4 +66,6 @@ None.
 Limits: output disappears with the container, and a logging driver that cannot be read reports `logsAvailable: false`. Only the default `json-file` driver was run.
 
 ## Integration and acceptance
-Pending review, CI and human acceptance.
+2026-12-30 Merged in PR 86 at Jack's direction, after an independent agent review. Jack accepted this card in chat. The coordinator then checked each criterion against the evidence above.
+
+Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).

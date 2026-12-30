@@ -1,12 +1,12 @@
 ---
 type: task
 id: MC-027
-status: backlog
+status: approved
 priority: P1
 owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
-approval_record: ""
+approval_record: "2026-12-30 PR 74 records that Jack approved this scope."
 depends_on: []
 files: []
 branch: ""
@@ -15,16 +15,16 @@ worktree: ""
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
-verification_record: ""
+verification_record: "2026-12-30 PR 74 records the failure and resume runs. The MC-034 trial installed on a fresh Docker host. Human acceptance pending."
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Jack accepts or rejects MC-027. It was not in the 2026-12-30 acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 # Install MiniCloud on one Docker host
 
@@ -54,7 +54,14 @@ Unassigned. Follow the [agent workflow](../AGENT_WORKFLOW.md) after scope approv
 None.
 
 ## Handoff
-Pending.
+See the merged pull requests below.
 
 ## Integration and acceptance
-Pending.
+Merged in PR 74, branch `codex/mc027-028-install`, head `d405657`. **Not accepted yet.** The evidence supports every criterion except where noted:
+
+- **Clean host:** `client/trial.py` installed once on a new Docker daemon with no images and no host JDK. PR 74 has more runs.
+- **Failures:** PR 74 records checks of missing Docker, occupied ports, unwritable storage, competing container names and a missing database file. It does not record a metadata service that fails while running.
+- **Interrupted setup:** PR 74 started only the metadata service, then ran setup three times. The owner and account IDs matched.
+- **Unrelated containers:** the MC-034 trial left one untouched across install, restarts and cleanup. The interrupted-setup run did not record that check.
+
+Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).
