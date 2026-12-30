@@ -1,30 +1,30 @@
 ---
 type: task
 id: MC-036
-status: backlog
+status: done
 priority: P2
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: automation-lab
+ecosystem: Automation Lab
+approval_record: "2026-12-29 Jack approved the scope by merging PR #75 and approved the Lab grant in the dashboard."
 depends_on: []
 files: [src/main/java/jc121f1/model/auth/AuthenticateRequest.java, src/main/java/jc121f1/model/auth/api/request/CreateUserRequest.java, src/main/java/jc121f1/model/auth/api/request/DeleteUserRequest.java, src/main/java/jc121f1/model/auth/api/request/ExchangeServiceCredentialRequest.java, src/main/java/jc121f1/model/auth/api/request/GenerateCredentialRequest.java, src/main/java/jc121f1/model/auth/api/request/GetUserRequest.java, src/main/java/jc121f1/model/auth/api/request/InvalidateCredentialRequest.java, src/main/java/jc121f1/model/auth/api/request/LoginRequest.java, src/main/java/jc121f1/model/auth/api/request/TransferOwnershipRequest.java, src/main/java/jc121f1/services/auth/AuthRequestValidator.java, src/main/java/jc121f1/services/auth/AuthServiceImpl.java, src/main/java/jc121f1/services/auth/exceptions/AuthValidationException.java, src/main/java/jc121f1/services/authz/audit/AuthorizationAudit.java, src/main/java/jc121f1/wbs/handlers/auth/AuthAuthorizationHandler.java, src/main/java/jc121f1/wbs/handlers/auth/AuthHandlers.java, src/main/java/jc121f1/wbs/handlers/auth/AuthRequestBody.java, src/test/java/jc121f1/integration/AuthApiIntegrationTest.java, src/test/java/jc121f1/service/auth/AuthRequestValidationTest.java, src/test/java/jc121f1/service/auth/AuthServiceBoundaryTest.java, src/test/java/jc121f1/service/auth/AuthServiceTest.java, src/test/java/jc121f1/service/auth/OwnershipTransferTest.java, src/test/java/jc121f1/service/authz/AuthorizationAuditValidationTest.java]
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
-verification_record: ""
-acceptance_record: ""
-worktree_cleanup_record: ""
+branch: lab/objective-1302e5acb79a47e88e1f8480ff3559ef
+base_commit: 20793d240f01a6b0d65179b442885d8d4d12f6ab
+worktree: C:/t/mc036
+handoff_commit: a261a2a4085059cddf2d86751e2987f8fabf3bcb
+handoff_record: "2026-12-29 The Lab integrated one task after a review with findings, a repair and a clean second review."
+integration_commit: 6bb7bea76817e71545f98bf1c417a50404f3fd63
+verification_record: "2026-12-30 The objective check passed on the handoff commit with the 16 pinned tests. A local build merged with main passed 683 tests, 71 skipped."
+acceptance_record: "2026-12-30 Jack accepted MC-036 by directing the merge of PR #84."
+worktree_cleanup_record: "2026-12-30 Removed clean C:/t/mc036, used for the set-up branch. The Lab built in its own workspace."
 blocker: ""
 blocker_owner: ""
-next_action: "Owner approves the scope and merges this card with the pinned tests. The Lab setup under Handoff follows."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 # Return a clear 400 for a badly formed Auth request
 
@@ -53,18 +53,18 @@ This card is GitHub issue 54. Issues 55 (Instance) and 56 (Authz) stay separate.
 ## Acceptance criteria
 The suites in `lab/evaluator/` judge the behaviour through public service methods and the real HTTP routes, with mocked storage.
 
-- [ ] Every Auth entry point rejects a missing request, or a missing or blank required field, with the shared exception and a field violation. `authenticate` with a null or blank token stays 401.
-- [ ] Adding a user to a non-active account keeps the message `Cannot add user to a non-active account` and returns 400, without the Instance exception.
-- [ ] D1 holds on all eight Auth routes. Missing and blank fields keep their present 400 field violations.
-- [ ] A protected route answers 401 before it reads the body. `/users/create` must read the body first, because `accountId` decides whether it is protected. A denied caller gets 403 before the other fields are checked. 401, 403, 404 and 413 outcomes do not change.
-- [ ] The audit records a shared validation failure with outcome `ERROR` and reason `INVALID_INPUT`. A rejected ownership transfer is still recorded that way. Other classifications do not change.
-- [ ] Passwords, secrets, tokens and password hashes never appear in responses, exception messages or console logs. A JSON parser message can quote the body, so it is not passed on or logged.
-- [ ] No existing test is removed, weakened or disabled. In `AuthServiceBoundaryTest`, `AuthServiceTest`, `OwnershipTransferTest` and `AuthApiIntegrationTest` an expected exception type may change from the Instance type to the shared type. The stub in `AuthApiIntegrationTest` that throws the Instance `ValidationException` can stay.
-- [ ] The change adds focused tests of its own.
-- [ ] `./gradlew build` passes in the objective check with the pinned tests installed.
+- [x] Every Auth entry point rejects a missing request, or a missing or blank required field, with the shared exception and a field violation. `authenticate` with a null or blank token stays 401.
+- [x] Adding a user to a non-active account keeps the message `Cannot add user to a non-active account` and returns 400, without the Instance exception.
+- [x] D1 holds on all eight Auth routes. Missing and blank fields keep their present 400 field violations.
+- [x] A protected route answers 401 before it reads the body. `/users/create` must read the body first, because `accountId` decides whether it is protected. A denied caller gets 403 before the other fields are checked. 401, 403, 404 and 413 outcomes do not change.
+- [x] The audit records a shared validation failure with outcome `ERROR` and reason `INVALID_INPUT`. A rejected ownership transfer is still recorded that way. Other classifications do not change.
+- [x] Passwords, secrets, tokens and password hashes never appear in responses, exception messages or console logs. A JSON parser message can quote the body, so it is not passed on or logged.
+- [x] No existing test is removed, weakened or disabled. In `AuthServiceBoundaryTest`, `AuthServiceTest`, `OwnershipTransferTest` and `AuthApiIntegrationTest` an expected exception type may change from the Instance type to the shared type. The stub in `AuthApiIntegrationTest` that throws the Instance `ValidationException` can stay.
+- [x] The change adds focused tests of its own.
+- [x] `./gradlew build` passes in the objective check with the pinned tests installed.
 
 ## Assignment
-Not assigned. Proposed for Automation Lab as one task, `auth-request-validation`. Exclusive edit paths:
+Automation Lab built this as one task, `auth-request-validation`. Exclusive edit paths:
 
 ```text
 src/main/java/jc121f1/model/auth/AuthenticateRequest.java
@@ -98,7 +98,7 @@ src/test/java/jc121f1/service/authz/AuthorizationAuditValidationTest.java  (new)
 - `.github/workflows/objective-check.yml` and `lab/evaluator/check_structure.py` do not change.
 
 ## Blocker
-None. The card waits for owner approval.
+None.
 
 ## Handoff
 Lab setup after this card and the pinned tests are merged:
@@ -107,4 +107,8 @@ Lab setup after this card and the pinned tests are merged:
 2. Use the same commit as the objective base and the grant's evaluator revision.
 
 ## Integration and acceptance
-Pending.
+2026-12-30 PR #84 merged the Lab's work after the objective check passed on the exact commit. `check_structure.py` passed against the base. The local build ran without Docker and DynamoDB Local, so 71 tests were skipped there; the objective check ran with both.
+
+An independent review then found that decimal numbers sent in text fields were rewritten, for example `1.50` as `1.5`. That broke the rule in D1 that a number is still read as text. The pull request that closes this card fixes it with a regression test.
+
+Text after a complete JSON object is now refused as malformed. Main ignored it before.
