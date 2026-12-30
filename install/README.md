@@ -25,8 +25,12 @@ installer remembers approvals and restarts only the control plane.
 python3 install/setup.py --allow-image registry.example/hello@sha256:<digest>
 ```
 
-A control.jar cached before this option existed still accepts it. Then use the
-[command-line client](../client/README.md) to deploy.
+Approvals only add up. There is no command to withdraw one yet.
+
+Then use the [command-line client](../client/README.md) to deploy. A control.jar
+cached by an earlier version accepts the approval but has no diagnostics route,
+so `logs` and failure diagnostics do not work until you refresh it. The steps
+are at the end of this guide.
 
 For a separate login and protected list, from the checkout run
 

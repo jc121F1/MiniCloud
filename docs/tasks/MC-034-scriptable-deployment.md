@@ -15,7 +15,7 @@ worktree: ""
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
-verification_record: "2026-12-30 The live trial passed 27 of 27 checks, and 10 client and 9 installer offline tests passed. Human acceptance pending."
+verification_record: "2026-12-30 The live trial passed 29 of 29 checks, and 15 client and 9 installer offline tests passed. Human acceptance pending."
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
@@ -56,17 +56,26 @@ Owner unassigned. Built as direct work from the dated request above. The card st
 None.
 
 ## Handoff
-2026-12-30 `client/trial.py` passed all 27 checks on a disposable Docker host, with MiniCloud installed by `install/setup.py`. `./gradlew build --continue` on Java 25 with real Docker and DynamoDB Local passed 677 tests, 0 skipped, with Checkstyle and SpotBugs main. `client/test_minicloud.py` passed 10 tests and `install/test_setup.py` passed 9, both on Linux.
+2026-12-30 `client/trial.py` passed all 29 checks on a disposable Docker host, with MiniCloud installed by `install/setup.py`. `./gradlew build --continue` on Java 25 with real Docker and DynamoDB Local passed 677 tests, 0 skipped, with Checkstyle and SpotBugs main. `client/test_minicloud.py` passed 15 tests and `install/test_setup.py` passed 9, both on Linux.
 
 The trial uses only the [documented client](../../client/README.md) for customer steps. Host Docker commands inject faults and inspect results.
 
-- It drops a create response, restarts the control plane, and repeats the deploy without a second container.
+- It drops a create response, restarts the control plane while the outcome is unknown, and repeats the deploy without a second container.
 - Denial exits 3, a failed launch 4, a timeout or unknown readiness 5, and a rejected image or busy port 7.
 - A delegated operator can inspect and restart, but not read logs or delete. Revocation blocks the next request in the same session.
 - Repeating delete succeeds and leaves an unrelated container untouched.
 - Control plane logs held no password, session token, replay token or workload output.
 
 Limits: Linux only, one workload per state file, loopback only for plain HTTP. A run against a private registry was not done. This is not the MC-035 trial. That card is unchanged.
+
+2026-12-30 An independent agent reviewed both pull requests. Fixed as a result:
+
+- State now records the account. Before, a retry under another account could mark a running instance as never created, and `delete` then reported success.
+- Answers that do not come from the v1 API are named as such and never prove a refusal or deletion.
+- Every fault prints one JSON report, requests respect the deadline, and a linked state file shares its lock.
+- The install guide says that an earlier cached control.jar has no diagnostics route.
+
+Image approvals cannot be withdrawn by command. The install guide says so.
 
 ## Integration and acceptance
 Pending review, CI and human acceptance.

@@ -29,7 +29,7 @@ python3 client/minicloud.py start --state hello.state
 python3 client/minicloud.py delete --state hello.state
 ```
 
-The workload file is the body of `POST /v1/instances` without `clientToken`. Its environment values are stored and shown in clear text, so keep secrets out. `deploy` prints `hostAddress` and `assignedHostPort` once the application is ready. Use `--id i-...` in place of `--state` for an instance someone shared with you. `--timeout` sets the overall deadline, 120 seconds by default.
+The workload file is the body of `POST /v1/instances` without `clientToken`. Its environment values are stored and shown in clear text, so keep secrets out. `deploy` prints `hostAddress` and `assignedHostPort` once the application is ready. Use `--id i-...` in place of `--state` for an instance someone shared with you. `--timeout` sets the overall deadline, 120 seconds by default. A request already due gets at least one second.
 
 If the image has no health check, `deploy` and `start` exit 5. Test the application yourself and repeat with `--accept-running`, which reports `"ready": null`.
 
@@ -44,17 +44,18 @@ Every command prints one JSON object with `ok`. Failures add `error`, `message`,
 | 3 | Signed out or denied | Check credentials, or ask the account owner for access. |
 | 4 | The workload stopped or never started | Read `diagnostics` in the output, then delete and deploy a corrected workload. |
 | 5 | Not ready or not settled before the deadline | Repeat to keep waiting, or read the logs. |
-| 6 | Service unreachable or outcome unknown | Repeat the same command. |
+| 6 | Service unreachable, outcome unknown or state not saved | Follow `recovery`, then repeat the same command. |
 | 7 | Request rejected | Follow `fields` and `recovery`. |
 
 ## Interruption and retries
 
 `deploy` saves a random replay token before it sends anything and the instance ID as soon as it has one. After a lost response, a crash or a control plane restart, repeat the same command. It returns the original instance and never creates a second one.
 
+- Use the same account throughout. Another account is refused, because it could not see the original instance.
 - Keep the state file until you have deleted the instance. It holds no credentials.
 - A changed workload file is refused while its instance exists. Delete first, or use another state file.
 - `delete` refuses to guess while a create is unconfirmed. Repeat `deploy` to learn the ID, then delete.
-- `delete` targets one exact ID and can be repeated. A later `deploy` with that state file starts afresh.
+- `delete --state` targets one exact ID and can be repeated. With `--id`, an instance that is already gone exits 7, because the ID might be a typing mistake. A later `deploy` with that state file starts afresh.
 
 ## Let someone else restart an instance
 

@@ -26,6 +26,10 @@ UNREACHABLE = (OSError, http.client.HTTPException, ValueError)
 POLL_SECONDS = 1
 
 
+class Unexpected(ValueError):
+    """An answer that did not come from the MiniCloud v1 API, such as a gateway page."""
+
+
 class Failure(Exception):
     def __init__(self, code, kind, message, recovery, **details):
         super().__init__(message)
@@ -36,7 +40,11 @@ class Failure(Exception):
 
 def base_url(variable, default):
     value = os.environ.get(variable, default).rstrip("/")
-    url = urlsplit(value)
+    try:
+        url = urlsplit(value)
+        url.port  # Raises for an invalid port.
+    except ValueError:
+        url = urlsplit("")
     local = url.hostname in ("127.0.0.1", "localhost", "::1")
     if url.scheme not in ("http", "https") or not url.hostname or url.path or url.username \
             or (url.scheme == "http" and not local):
@@ -59,9 +67,18 @@ def send(base, method, path, body=None, token=None, timeout=15):
         conn.request(method, path, payload, headers)
         response = conn.getresponse()
         content = response.read()
-        return response.status, json.loads(content) if content else None
+        try:
+            return response.status, json.loads(content) if content else None
+        except ValueError:
+            raise Unexpected(f"HTTP {response.status} did not come from the MiniCloud v1 API") from None
     finally:
         conn.close()
+
+
+def unreachable(error, message, recovery, **details):
+    if isinstance(error, Unexpected):
+        message, recovery = str(error), "Check the service address, and that the installed MiniCloud is as new as this client."
+    return Failure(UNKNOWN, "unavailable", message, recovery, **details)
 
 
 def rejected(status, body):
@@ -76,7 +93,8 @@ def rejected(status, body):
 
 
 class Api:
-    def __init__(self):
+    def __init__(self, deadline):
+        self.deadline = deadline
         self.url = base_url("MINICLOUD_API_URL", "http://127.0.0.1:7070")
         auth = base_url("MINICLOUD_AUTH_URL", "http://127.0.0.1:7071")
         credential, secret = (os.environ.get("MINICLOUD_CREDENTIAL_" + key) for key in ("ID", "SECRET"))
@@ -90,16 +108,25 @@ class Api:
             raise Failure(USAGE, "configuration", "No credentials supplied",
                           "Set MINICLOUD_CREDENTIAL_ID and MINICLOUD_CREDENTIAL_SECRET, or MINICLOUD_EMAIL.")
         try:
-            status, session = send(auth, "POST", path, body)
-        except UNREACHABLE:
-            raise Failure(UNKNOWN, "unavailable", "Cannot reach the auth service",
+            status, session = send(auth, "POST", path, body, timeout=self.remaining(15))
+            if status == 200:
+                self.token, self.account = session["token"], session["accountId"]
+        except (*UNREACHABLE, KeyError, TypeError):
+            raise Failure(UNKNOWN, "unavailable", "No usable answer from the auth service",
                           "Check that MiniCloud is running, then retry.") from None
         if status != 200:
             raise rejected(status, session)
-        self.token = session["token"]
 
-    def call(self, method, path="", body=None, timeout=15):
-        return send(self.url, method, "/v1/instances" + path, body, self.token, timeout)
+    def remaining(self, limit):
+        return max(1, min(limit, self.deadline - time.monotonic()))
+
+    def call(self, method, path="", body=None, limit=15):
+        status, answer = send(self.url, method, "/v1/instances" + path, body, self.token, self.remaining(limit))
+        # Every v1 error carries a request ID. Anything else proves nothing about the instance.
+        known = isinstance(answer, dict) and (status == 200 or answer.get("requestId"))
+        if status not in (202, 204) and not known:
+            raise Unexpected(f"HTTP {status} did not come from the MiniCloud v1 API")
+        return status, answer
 
     def observe(self, instance_id, deadline):
         """Reads are safe to repeat, so ride out a controller restart until the deadline."""
@@ -109,9 +136,9 @@ class Api:
                 if status == 200:
                     return body
                 failure = rejected(status, body)
-            except UNREACHABLE:
-                status, failure = 500, Failure(UNKNOWN, "unavailable", "Cannot reach the instance service",
-                                               "Check that MiniCloud is running, then retry.")
+            except UNREACHABLE as error:
+                status, failure = 500, unreachable(error, "Cannot reach the instance service",
+                                                   "Check that MiniCloud is running, then retry.")
             if status < 500 or not pause(deadline):
                 failure.report["instanceId"] = instance_id
                 raise failure
@@ -146,8 +173,11 @@ def load_spec(path):
 def load_state(path):
     try:
         state = json.loads(Path(path).read_text(encoding="utf-8"))
+        for key in ("api", "account", "workload", "clientToken"):
+            if not isinstance(state[key], str):
+                raise ValueError(f"invalid {key}")
         if state["version"] != 1 or state["phase"] not in ("pending", "created", "rejected", "deleted") \
-                or (state["phase"] == "created" and not state["instanceId"]):
+                or (state["instanceId"] is None and state["phase"] == "created"):
             raise ValueError("unsupported contents")
         return state
     except FileNotFoundError:
@@ -156,19 +186,24 @@ def load_state(path):
         raise Failure(USAGE, "state", f"Cannot use {path}: {error}", "Restore the original state file.") from None
 
 
-def save_state(path, state):
+def save_state(path, state, code=UNKNOWN):
     """The token must survive a crash before the server can act on it."""
     path = Path(path)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=path.name, delete=False) as tmp:
-        json.dump(state, tmp)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-    os.replace(tmp.name, path)
-    directory = os.open(path.parent, os.O_DIRECTORY)
     try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=path.name, delete=False) as tmp:
+            json.dump(state, tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+        directory = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError as error:
+        raise Failure(code, "state", f"Cannot save {path}: {error}", "Make the directory writable, then repeat the same "
+                      "command. Keep the existing state file.", outcomeUnknown=code == UNKNOWN,
+                      instanceId=state["instanceId"]) from None
 
 
 @contextlib.contextmanager
@@ -186,10 +221,14 @@ def locked(path):
         yield
 
 
-def same_service(state, api):
+def same_owner(state, api):
+    """Tokens belong to an account. Under another one, a refusal would not show that nothing was created."""
     if state["api"] != api.url:
         raise Failure(USAGE, "state", f"This state belongs to {state['api']}",
                       "Set MINICLOUD_API_URL to that address or use another state file.")
+    if state["account"] != api.account:
+        raise Failure(USAGE, "state", f"This state belongs to account {state['account']}",
+                      "Sign in to that account or use another state file.")
 
 
 def create(api, spec, path, state, fresh, deadline):
@@ -199,7 +238,7 @@ def create(api, spec, path, state, fresh, deadline):
     while True:
         try:
             # A pull may take a minute. Replays wait on the server for the original attempt.
-            status, answer = api.call("POST", body=body, timeout=max(1, min(90, deadline - time.monotonic())))
+            status, answer = api.call("POST", body=body, limit=90)
             failure = rejected(status, answer)
         except UNREACHABLE:
             status, failure = 500, Failure(UNKNOWN, "unknown", "No confirmed answer to the create request", "")
@@ -223,8 +262,8 @@ def explain(api, instance_id):
     try:
         status, body = api.diagnostics(instance_id, tail=20)
         return body if status == 200 else {"unavailable": rejected(status, body).report["message"]}
-    except UNREACHABLE:
-        return {"unavailable": "Cannot reach the instance service"}
+    except UNREACHABLE as error:
+        return {"unavailable": str(unreachable(error, "Cannot reach the instance service", ""))}
 
 
 def wait_ready(api, instance_id, deadline, accept_running):
@@ -268,22 +307,22 @@ def deploy(args, deadline):
         if not fresh and state["workload"] != digest:
             raise Failure(USAGE, "state", "The workload changed since this state was recorded",
                           "Restore the original workload, delete that instance first, or use another state file.")
-        api = Api()
+        api = Api(deadline)
         if fresh:
-            state = dict(version=1, phase="pending", api=api.url, workload=digest,
+            state = dict(version=1, phase="pending", api=api.url, account=api.account, workload=digest,
                          clientToken=uuid.uuid4().hex, instanceId=None)
-            save_state(args.state, state)
-        same_service(state, api)
+            save_state(args.state, state, USAGE)
+        same_owner(state, api)
         if state["phase"] == "pending":
             create(api, spec, args.state, state, fresh, deadline)
         return wait_ready(api, state["instanceId"], deadline, args.accept_running)
 
 
 @contextlib.contextmanager
-def target(args, reading=False):
+def target(args, deadline, reading=False):
     """Yields the API, the exact instance ID and the state, if there is one."""
     if args.id:
-        yield Api(), args.id, None
+        yield Api(deadline), args.id, None
         return
     # Reads stay available while a deploy is still waiting.
     with contextlib.nullcontext() if reading else locked(args.state):
@@ -296,8 +335,8 @@ def target(args, reading=False):
         if state["phase"] != "created":
             yield None, state["instanceId"], state
             return
-        api = Api()
-        same_service(state, api)
+        api = Api(deadline)
+        same_owner(state, api)
         yield api, state["instanceId"], state
 
 
@@ -308,20 +347,20 @@ def existing(api, instance_id):
 
 
 def status(args, deadline):
-    with target(args, reading=True) as (api, instance_id, _):
+    with target(args, deadline, reading=True) as (api, instance_id, _):
         existing(api, instance_id)
         return dict(instanceId=instance_id, instance=api.observe(instance_id, deadline))
 
 
 def logs(args, deadline):
     query = {key: value for key, value in (("tail", args.tail), ("since", args.since)) if value is not None}
-    with target(args, reading=True) as (api, instance_id, _):
+    with target(args, deadline, reading=True) as (api, instance_id, _):
         existing(api, instance_id)
         try:
             code, body = api.diagnostics(instance_id, **query)
-        except UNREACHABLE:
-            raise Failure(UNKNOWN, "unavailable", "Cannot reach the instance service", "Retry the read.",
-                          instanceId=instance_id) from None
+        except UNREACHABLE as error:
+            raise unreachable(error, "Cannot reach the instance service", "Retry the read.",
+                              instanceId=instance_id) from None
         if code != 200:
             failure = rejected(code, body)
             failure.report["instanceId"] = instance_id
@@ -347,7 +386,7 @@ def change(api, instance_id, action, settled, deadline):
 
 
 def stop(args, deadline):
-    with target(args) as (api, instance_id, _):
+    with target(args, deadline) as (api, instance_id, _):
         existing(api, instance_id)
         change(api, instance_id, "stop", ("STOPPED", "STOPPING"), deadline)
         while True:
@@ -360,32 +399,31 @@ def stop(args, deadline):
 
 
 def start(args, deadline):
-    with target(args) as (api, instance_id, _):
+    with target(args, deadline) as (api, instance_id, _):
         existing(api, instance_id)
         change(api, instance_id, "start", ("RUNNING", "STARTING"), deadline)
         return wait_ready(api, instance_id, deadline, args.accept_running)
 
 
 def delete(args, deadline):
-    with target(args) as (api, instance_id, state):
+    with target(args, deadline) as (api, instance_id, state):
         if api is None:
             return dict(instanceId=instance_id, deleted=True, alreadyAbsent=True)
         # An ID recorded by create once existed here. One typed by hand might be a mistake.
-        absent_is_success = state is not None
+        recorded = state is not None
         while True:
             try:
-                code, body = api.call("DELETE", "/" + quote(instance_id, safe=""), timeout=60)
+                code, body = api.call("DELETE", "/" + quote(instance_id, safe=""), limit=60)
                 failure = rejected(code, body) if code != 204 else None
             except UNREACHABLE:
                 code, failure = 500, Failure(UNKNOWN, "unknown", "No confirmed answer to delete", "")
-            if code == 204 or (code == 404 and absent_is_success):
-                if state is not None:
+            if code == 204 or (code == 404 and recorded):
+                if recorded:
                     save_state(args.state, dict(state, phase="deleted"))
                 return dict(instanceId=instance_id, deleted=True, alreadyAbsent=code == 404)
             failure.report["instanceId"] = instance_id
             if code < 500 and code != 409:
                 raise failure
-            absent_is_success = absent_is_success or code >= 500
             # Deleting an exact ID is repeatable. A conflict means another operation is still settling.
             if not pause(deadline):
                 failure.report.update(outcomeUnknown=code >= 500,
@@ -422,6 +460,8 @@ def parser():
 def main():
     args = parser().parse_args()
     code = 0
+    if getattr(args, "state", None):
+        args.state = os.path.realpath(args.state)  # One file, one lock, also through a symbolic link.
     try:
         report = dict(ok=True, **args.run(args, time.monotonic() + args.timeout))
     except Failure as failure:
@@ -429,6 +469,9 @@ def main():
     except KeyboardInterrupt:
         code, report = UNKNOWN, dict(ok=False, error="interrupted", message="Interrupted", outcomeUnknown=True,
                                      recovery="Repeat the same command. The state file is still valid.")
+    except Exception as error:  # The output contract holds for faults too. The text could quote a response.
+        code, report = UNKNOWN, dict(ok=False, error="unexpected", message=f"Unexpected {type(error).__name__}",
+                                     outcomeUnknown=True, recovery="Repeat the same command. Keep the state file.")
     report.update(command=args.command, at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
     print(json.dumps(report, indent=2))
     return code

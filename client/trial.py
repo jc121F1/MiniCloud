@@ -178,13 +178,21 @@ def main():
     docker("image", "rm", "-f", good, f"{REGISTRY}/one")
     before = containers()
     proxy, app = LossyProxy(), workload("app")
-    code, report = client("deploy", *app, url=proxy.url)
+    code, report = client("deploy", *app, "--timeout", "0", url=proxy.url)
+    for _ in range(120):
+        if proxy.dropped:
+            break
+        time.sleep(0.5)
+    state = json.loads(app[2].read_text())
+    check("an unanswered create stays unresolved", (code, report["outcomeUnknown"], proxy.dropped, state["phase"],
+                                                   state["instanceId"]) == (6, True, 200, "pending", None), report)
+    app[2].write_text(json.dumps(dict(state, api="http://127.0.0.1:7070")))
+    restart_control()
+    code, report = client("deploy", *app)
     instance = report.get("instance", {})
-    check("deploy pulls the pin and survives a lost create response", code == 0 and proxy.dropped == 200
-          and report["ready"] and len(containers()) == len(before) + 1, dict(droppedStatus=proxy.dropped, report=report))
+    check("repeating it after a restart recovers the one instance", code == 0 and report["ready"]
+          and len(containers()) == len(before) + 1, report)
     check("endpoint serves the expected build", fetch(instance) == "one-app", fetch(instance))
-    state = dict(json.loads(app[2].read_text()), api="http://127.0.0.1:7070")
-    app[2].write_text(json.dumps(state))
     restart_control()
     code, again = client("deploy", *app)
     check("rerun after a restart keeps the instance and endpoint", code == 0 and len(containers()) == len(before) + 1
@@ -269,7 +277,9 @@ def main():
     launch = dict(name="moving-" + uuid.uuid4().hex[:8], image=tag, cpu=1, memory=32, env={"BUILD_NAME": "tag"},
                   containerPort=8080, clientToken=uuid.uuid4().hex)
     before = len(containers())
-    api(7070, "POST", "/v1/instances", launch, token)  # The answer is deliberately ignored.
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        first = list(pool.map(lambda _: api(7070, "POST", "/v1/instances", launch, token)[0], range(8)))
+    check("racing first creates make one container", first == [200] * 8 and len(containers()) == before + 1, first)
     fixture("second", tag="moving:v1")
     restart_control()
     with concurrent.futures.ThreadPoolExecutor(8) as pool:

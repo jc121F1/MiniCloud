@@ -5,9 +5,11 @@ import io
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -35,13 +37,14 @@ class ClientTest(unittest.TestCase):
         self.spec.write_text(json.dumps(dict(name="app", image=IMAGE, cpu=1, memory=32)))
         self.state = self.home / "app.state.json"
         self.script, self.seen = [], []
+        self.login = (200, dict(token="session-token", accountId="a-1"))
         test = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def serve(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 if self.path == "/users/login":
-                    answer = (200, dict(token="session-token"))
+                    answer = test.login
                 else:
                     test.seen.append((self.command, self.path, json.loads(body) if body else None))
                     expected, answer = test.script.pop(0) if test.script else (None, error(500))
@@ -50,7 +53,8 @@ class ClientTest(unittest.TestCase):
                 if answer is DROP:
                     self.close_connection = True
                     return
-                payload = json.dumps(answer[1]).encode() if answer[1] is not None else b""
+                payload = answer[1] if isinstance(answer[1], bytes) else \
+                    json.dumps(answer[1]).encode() if answer[1] is not None else b""
                 self.send_response(answer[0])
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -150,6 +154,61 @@ class ClientTest(unittest.TestCase):
         self.state.write_text(json.dumps(dict(self.saved(), api="http://127.0.0.1:1")))
         self.assertEqual((2, []), (self.run_client("delete", "--state", self.state)[0], self.seen))
 
+    def test_another_account_cannot_retry_or_clean_up(self):
+        self.deploy(script=[("POST", DROP)], timeout=0)
+        pending = self.saved()
+        owner, self.login = self.login, (200, dict(token="session-token", accountId="a-2"))
+        self.assertEqual((2, []), (self.deploy()[0], self.seen))
+        self.assertEqual(pending, self.saved())
+        self.login = owner
+        self.assertEqual(0, self.deploy(script=[("POST", (200, row())), ("GET", (200, row()))])[0])
+        self.login = (200, dict(token="session-token", accountId="a-2"))
+        self.assertEqual((2, []), (self.run_client("delete", "--state", self.state)[0], self.seen))
+
+    def test_answers_from_something_else_prove_nothing(self):
+        for body in (b"Endpoint not found", dict(message="Endpoint not found"), None):
+            code, report = self.deploy(script=[("POST", (404, body))], timeout=0)
+            self.assertEqual((6, True, "pending"), (code, report["outcomeUnknown"], self.saved()["phase"]))
+        self.created()
+        code, report = self.run_client("logs", "--state", self.state, script=[("GET", (404, b"Endpoint GET not found"))])
+        self.assertEqual((6, True), (code, "HTTP 404" in report["message"]))
+        self.assertIn("as new as this client", report["recovery"])
+        for body in (b"<html>", dict(message="Endpoint not found")):
+            self.assertEqual(6, self.run_client("delete", "--state", self.state, script=[("DELETE", (404, body))], timeout=0)[0])
+            self.assertEqual("created", self.saved()["phase"])
+
+    def test_faults_still_print_one_report(self):
+        self.login = (200, {})
+        self.assertEqual(6, self.deploy()[0])
+        self.login = (200, dict(token="session-token", accountId="a-1"))
+        self.assertEqual(6, self.deploy(script=[("POST", (200, {}))])[0])
+        self.assertEqual("pending", self.saved()["phase"])
+        with patch("minicloud.tempfile.NamedTemporaryFile", side_effect=PermissionError("synthetic")):
+            code, report = self.deploy(script=[("POST", (200, row()))])
+        self.assertEqual((6, "i-1", True), (code, report["instanceId"], report["outcomeUnknown"]))
+        self.assertEqual(0, self.deploy(script=[("POST", (200, row())), ("GET", (200, row()))])[0])
+        for key in ("api", "account", "workload", "clientToken", "instanceId"):
+            broken = self.home / "broken.json"
+            broken.write_text(json.dumps({name: value for name, value in self.saved().items() if name != key}))
+            self.assertEqual((2, []), (self.run_client("delete", "--state", broken)[0], self.seen))
+
+    def test_a_link_shares_the_state_and_its_lock(self):
+        self.created()
+        link = self.home / "link.json"
+        link.symlink_to(self.state)
+        with minicloud.locked(self.state):
+            self.assertEqual("busy", self.run_client("delete", "--state", link)[1]["error"])
+        self.assertEqual(0, self.run_client("delete", "--state", link, script=[("DELETE", (204, None))])[0])
+        self.assertEqual((True, "deleted"), (link.is_symlink(), self.saved()["phase"]))
+
+    def test_a_stalled_service_cannot_outlast_the_deadline(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            url = f"http://127.0.0.1:{silent.getsockname()[1]}"
+            with patch.dict(os.environ, MINICLOUD_API_URL=url):
+                began = time.monotonic()
+                self.assertEqual(6, self.run_client("delete", "--id", "i-1", timeout=1)[0])
+                self.assertLess(time.monotonic() - began, 5)
+
     def test_stop_and_start_settle_on_observed_state(self):
         self.created()
         stopped = ("GET", (200, row("STOPPED", "NOT_READY", "STOPPED")))
@@ -171,6 +230,8 @@ class ClientTest(unittest.TestCase):
         self.assertEqual((0, []), (self.run_client("delete", "--state", self.state)[0], self.seen))
         self.assertEqual(7, self.run_client("status", "--state", self.state)[0])
         self.assertEqual(7, self.run_client("delete", "--id", "i-typo", script=[("DELETE", error(404))])[0])
+        self.assertEqual(7, self.run_client("delete", "--id", "i-typo", script=[
+            ("DELETE", error(500)), ("DELETE", error(404))])[0])
         self.assertEqual(3, self.run_client("delete", "--id", "i-1", script=[("DELETE", error(403))])[0])
         self.assertEqual({"/v1/instances/i-1"}, {path for _, path, _ in self.seen})
         self.created()
@@ -183,7 +244,8 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(3, self.run_client("logs", "--id", "i-1", script=[("GET", error(403))])[0])
 
     def test_unsafe_input_is_refused_before_any_request(self):
-        for url in ("http://192.0.2.1:7070", "http://user@127.0.0.1", "ftp://127.0.0.1", "http://127.0.0.1:7070/x"):
+        for url in ("http://192.0.2.1:7070", "http://user@127.0.0.1", "ftp://127.0.0.1", "http://127.0.0.1:7070/x",
+                    "http://[::1", "http://127.0.0.1:port"):
             with patch.dict(os.environ, MINICLOUD_AUTH_URL=url):
                 self.assertEqual((2, []), (self.run_client("status", "--id", "i-1")[0], self.seen))
         for image in ("app:latest", None):
