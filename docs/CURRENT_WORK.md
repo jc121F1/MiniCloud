@@ -39,7 +39,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-033](tasks/MC-033-delegated-operations.md) | backlog | P1 | unassigned | Verify scoped operator access end to end |
 | [MC-034](tasks/MC-034-scriptable-deployment.md) | backlog | P1 | unassigned | Deploy and clean up through a resumable client |
 | [MC-035](tasks/MC-035-release-trial.md) | backlog | P1 | unassigned | Run the cold-host Atlas release trial |
-| [MC-036](tasks/MC-036-auth-request-validation.md) | backlog | P2 | unassigned | Return a clear 400 for a badly formed Auth request |
+| [MC-036](tasks/MC-036-auth-request-validation.md) | done | P2 | coordinator | Return a clear 400 for a badly formed Auth request |
 
 MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. MC-005 remains in review with the historical Lab receipt tracked separately on its card. Jack accepted MC-007 on 2026-12-29. MC-008 through MC-036 are tracked on their respective cards. They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
 
