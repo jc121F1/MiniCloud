@@ -1,26 +1,26 @@
 ---
 type: task
 id: MC-032
-status: approved
+status: done
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
+owner: coordinator
+assigned_to: coordinator
+ecosystem: "Claude Code"
 approval_record: "2026-12-30 Jack directly requested this work in the MiniCloud command-line handoff, covering MC-031 to MC-034 as written. No merge, deployment or MC-035 acceptance."
 depends_on: [MC-002, MC-005, MC-009, MC-029]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
-verification_record: "2026-12-30 The live trial passed 29 of 29 checks, including the combined replay run. Human acceptance pending."
-acceptance_record: ""
-worktree_cleanup_record: ""
+files: [client/trial.py]
+branch: claude/MC-034-client
+base_commit: 1eed4530ba79fd4008bbceb8c6723156cd99bb6b
+worktree: C:/Users/jackc/projects/MiniCloud
+handoff_commit: 0f320849c8121a94dbf5d4f8f19f9e5daf91b8f3
+handoff_record: "2026-12-30 Handed off in PR 87 with the checks listed below."
+integration_commit: 81f3e4278c0a59bcc3a8be854cb334271babc333
+verification_record: "2026-12-30 The live trial passed 29 of 29 checks, including the combined replay run. Accepted afterwards."
+acceptance_record: "2026-12-30 Jack accepted this card in chat after PR 87 merged."
+worktree_cleanup_record: "2026-12-30 Direct work in the primary clone, which stays open. The branch is retained."
 blocker: ""
 blocker_owner: ""
-next_action: "Owner closes MC-005, MC-009 and MC-029, then the coordinator assigns review of the evidence."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
@@ -48,7 +48,7 @@ Requires MC-002, MC-005, MC-009, MC-029 to be done. Covers C01-05, C01-09 in the
 - [x] Record commands, results, skipped checks and any API or schema compatibility changes.
 
 ## Assignment
-Owner unassigned. Built as direct work from the dated request above. The card stays `approved` because prerequisite cards are not `done`, although their code is on main.
+Built by the coordinator as direct work from the dated request above.
 
 ## Blocker
 None.
@@ -71,4 +71,6 @@ Earlier evidence is on [MC-002](MC-002-lifecycle-reliability-checkpoints.md) and
 2026-12-30 An independent agent reviewed both pull requests. It found the first version of this evidence too strongly worded, so the trial now runs those cases.
 
 ## Integration and acceptance
-Pending review, CI and human acceptance.
+2026-12-30 Merged in PR 87 at Jack's direction, after an independent agent review. Jack accepted this card in chat. The coordinator then checked each criterion against the evidence above.
+
+Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).

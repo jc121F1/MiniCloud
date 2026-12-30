@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-005
-status: review
+status: done
 priority: P0
 owner: coordinator
 assigned_to: api
@@ -16,15 +16,15 @@ handoff_commit: 2acc5960bbb759332d2e3270e61baaa938a2f355
 handoff_record: "2026-12-29 Worker returned exclusive source and tests. Scoped diff check passed. Coordinator verified the integrated revision."
 integration_commit: 1d16520f6e73625490c23ce367543a3cf13c3dcf
 verification_record: "2026-12-29 36 focused tests and 558 full build tests passed. Packaged Main verified create, token replay, ID lookup, account isolation, pagination, validation and cleanup."
-acceptance_record: ""
-worktree_cleanup_record: ""
+acceptance_record: "2026-12-30 Jack accepted this card in chat."
+worktree_cleanup_record: "2026-12-30 Worker and integration commits are on main by ancestry. /tmp/mc005 was in a cloud session and could not be inspected from here."
 blocker: ""
 blocker_owner: ""
-next_action: "Review the v1 slice. Owner to reconcile the independent Lab receipt for #69."
+next_action: "Closed. The #69 Lab receipt stays with the owner. New work is needed for v1 Auth and policy routes."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 # Introduce API v1 consistency pass
 
@@ -92,3 +92,11 @@ The idempotent create implementation shipped separately in #69. Its independent 
 
 ## Integration and acceptance
 2026-12-29 36 focused tests and 558 full build tests passed. Packaged Main verified create, token replay, ID lookup, account isolation, pagination, validation and cleanup. Verification used Corretto 25 and the repository wrapper with Docker and in-memory DynamoDB Local enabled for the full build. The board checker still reports the pre-existing MC-001 branch and Windows path on Linux. Human acceptance and worktree closeout remain pending.
+
+2026-12-30 Jack accepted this card in chat. The coordinator then checked each criterion against the evidence below. PRs 80 and 82 finished the lifecycle routes and the error shape after the handoff above.
+
+**Scope not delivered:** v1 routes, the uniform error shape and pagination cover instances only. The Auth and policy services keep their original routes and errors. The acceptance criteria do not require more, and no 0.1 card depends on it. It needs a new card if it is still wanted.
+
+The separate Lab receipt for #69 is still `review_rejected`. This closeout does not change it.
+
+Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).

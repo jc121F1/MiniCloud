@@ -1,26 +1,26 @@
 ---
 type: task
 id: MC-034
-status: approved
+status: done
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
+owner: coordinator
+assigned_to: coordinator
+ecosystem: "Claude Code"
 approval_record: "2026-12-30 Jack directly requested this work in the MiniCloud command-line handoff, covering MC-031 to MC-034 as written. No merge, deployment or MC-035 acceptance."
 depends_on: [MC-005, MC-009, MC-028, MC-029, MC-030, MC-031]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
-verification_record: "2026-12-30 The live trial passed 29 of 29 checks, and 15 client and 9 installer offline tests passed. Human acceptance pending."
-acceptance_record: ""
-worktree_cleanup_record: ""
+files: [client/**, install/**]
+branch: claude/MC-034-client
+base_commit: 1eed4530ba79fd4008bbceb8c6723156cd99bb6b
+worktree: C:/Users/jackc/projects/MiniCloud
+handoff_commit: 0f320849c8121a94dbf5d4f8f19f9e5daf91b8f3
+handoff_record: "2026-12-30 Handed off in PR 87 with the checks listed below."
+integration_commit: 81f3e4278c0a59bcc3a8be854cb334271babc333
+verification_record: "2026-12-30 The live trial passed 29 of 29 checks, and 15 client and 9 installer offline tests passed. Accepted afterwards."
+acceptance_record: "2026-12-30 Jack accepted this card in chat after PR 87 merged."
+worktree_cleanup_record: "2026-12-30 Direct work in the primary clone, which stays open. The branch is retained."
 blocker: ""
 blocker_owner: ""
-next_action: "Owner closes MC-005, MC-009, MC-028, MC-029, MC-030 and MC-031, then the coordinator assigns review of the client pull request."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
@@ -50,7 +50,7 @@ Compatibility: the client adds no server route. The installer gains `--allow-ima
 - [x] Record commands, results, skipped checks and any API or schema compatibility changes.
 
 ## Assignment
-Owner unassigned. Built as direct work from the dated request above. The card stays `approved` because prerequisite cards are not `done`, although their code is on main.
+Built by the coordinator as direct work from the dated request above.
 
 ## Blocker
 None.
@@ -78,4 +78,6 @@ Limits: Linux only, one workload per state file, loopback only for plain HTTP. A
 Image approvals cannot be withdrawn by command. The install guide says so.
 
 ## Integration and acceptance
-Pending review, CI and human acceptance.
+2026-12-30 Merged in PR 87 at Jack's direction, after an independent agent review. Jack accepted this card in chat. The coordinator then checked each criterion against the evidence above.
+
+Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).
