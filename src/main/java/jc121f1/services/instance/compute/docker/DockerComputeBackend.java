@@ -17,11 +17,14 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jc121f1.model.instance.dao.DockerContainer;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.DiagnosticsReader;
 import jc121f1.services.instance.compute.ImageResolver;
 import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceDiagnostics;
+import jc121f1.model.instance.InstanceDiagnostics.Outcome;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.ReadinessReason;
 import jc121f1.services.instance.events.EventBus;
@@ -35,6 +38,7 @@ import java.io.IOException;
 import java.net.BindException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
@@ -47,10 +51,13 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-public class DockerComputeBackend implements ComputeBackend, ImageResolver, PortAllocator {
+public class DockerComputeBackend implements ComputeBackend, ImageResolver, PortAllocator,
+        DiagnosticsReader {
 
     @VisibleForTesting
     public static final String INSTANCE_LABEL_KEY = "minicloud.instance-id";
+
+    private static final int LOG_TIMEOUT_SECONDS = 5;
 
     private final Map<String, DockerContainer> instanceToContainer =
             new ConcurrentHashMap<>();
@@ -408,6 +415,59 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             case "unhealthy" -> ReadinessReason.UNHEALTHY;
             case null, default -> ReadinessReason.OBSERVATION_UNAVAILABLE;
         };
+    }
+
+    @Override
+    public InstanceDiagnostics readDiagnostics(Instance instance, int tail, Instant since) {
+        requireOpen();
+        DockerContainer mapped = instanceToContainer.get(instance.id());
+        if (mapped == null) {
+            return InstanceDiagnostics.withoutLogs(instance.id(), Outcome.NO_CONTAINER, null);
+        }
+        InspectContainerResponse response;
+        try {
+            response = dockerClient.inspectContainerCmd(mapped.getId()).exec();
+        } catch (NotFoundException absent) {
+            return InstanceDiagnostics.withoutLogs(instance.id(), Outcome.NO_CONTAINER, null);
+        }
+        if (mapped.checkedFor(instance).getStatus() == ComputeStatus.IMAGE_MISMATCH
+                || (instance.imageDigest() != null && !instance.imageDigest().equals(response.getImageId()))) {
+            return InstanceDiagnostics.withoutLogs(instance.id(), Outcome.IMAGE_MISMATCH, null);
+        }
+        var state = response.getState();
+        Long exit = state.getExitCodeLong();
+        Outcome outcome = processOutcome(state, exit);
+        Integer exitCode = outcome == Outcome.RUNNING || outcome == Outcome.NOT_STARTED || exit == null
+                ? null : Integer.valueOf(exit.intValue());
+        try (DockerLogCollector logs = new DockerLogCollector(tail, since)) {
+            // One extra record shows whether older output was left out.
+            var command = dockerClient.logContainerCmd(mapped.getId()).withStdOut(true).withStdErr(true)
+                    .withTimestamps(true).withFollowStream(false).withTail(tail + 1);
+            if (since != null) {
+                command.withSince(Math.toIntExact(since.getEpochSecond()));
+            }
+            command.exec(logs);
+            if (logs.awaitCompletion(LOG_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                return InstanceDiagnostics.withLogs(instance.id(), outcome, exitCode, logs.truncated(), logs.entries());
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException | IOException unavailable) {
+            // The logging driver may not support reads. Do not expose Docker's explanation.
+        }
+        return InstanceDiagnostics.withoutLogs(instance.id(), outcome, exitCode);
+    }
+
+    private static Outcome processOutcome(InspectContainerResponse.ContainerState state, Long exit) {
+        if (Boolean.TRUE.equals(state.getRunning())) {
+            return Outcome.RUNNING;
+        }
+        boolean failed = exit != null && exit != 0;
+        String startedAt = state.getStartedAt();
+        if (startedAt == null || startedAt.startsWith("0001-")) {
+            return failed ? Outcome.START_FAILED : Outcome.NOT_STARTED;
+        }
+        return Boolean.TRUE.equals(state.getOOMKilled()) ? Outcome.OUT_OF_MEMORY : Outcome.EXITED;
     }
 
     private static boolean matchesPublication(Instance instance, Ports ports) {

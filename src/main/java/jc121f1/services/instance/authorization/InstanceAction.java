@@ -9,6 +9,7 @@ public enum InstanceAction implements ActionDefinition {
     CREATE("Create", InstanceResourceType.ACCOUNT),
     LIST("List", InstanceResourceType.ACCOUNT),
     DESCRIBE("Describe", InstanceResourceType.INSTANCE),
+    READ_LOGS("ReadLogs", InstanceResourceType.INSTANCE),
     START("Start", InstanceResourceType.INSTANCE),
     STOP("Stop", InstanceResourceType.INSTANCE),
     DELETE("Delete", InstanceResourceType.INSTANCE);

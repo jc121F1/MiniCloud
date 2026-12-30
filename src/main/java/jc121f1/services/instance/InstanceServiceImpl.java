@@ -7,6 +7,7 @@ import jc121f1.model.authz.ResourceReference;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.authorization.InstanceAction;
 import jc121f1.services.instance.authorization.InstanceResourceType;
+import jc121f1.model.instance.InstanceDiagnostics;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
@@ -16,6 +17,7 @@ import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.DiagnosticsReader;
 import jc121f1.services.instance.compute.ImageResolver;
 import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
@@ -32,6 +34,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -237,6 +240,20 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             authorize(caller, InstanceAction.DESCRIBE, instance);
             return readiness.read(List.of(instance)).getFirst();
         }
+    }
+
+    @Override
+    public InstanceDiagnostics diagnose(AuthenticatedSession caller, String instanceId, int tail, Instant since) {
+        Objects.requireNonNull(caller, "caller");
+        requireOpen();
+        validateIdentifierRequest(new GetInstanceRequest(instanceId, null));
+        Instance instance = instanceStore.get(instanceId, true).join()
+                .orElseThrow(() -> new ResourceNotFoundException("Instance not found: " + instanceId));
+        authorize(caller, InstanceAction.READ_LOGS, instance);
+        if (!(computeBackend instanceof DiagnosticsReader reader)) {
+            throw new ValidationException("Backend does not support diagnostics");
+        }
+        return reader.readDiagnostics(instance, tail, since);
     }
 
     // V1 targets the primary key only. A missing ID must never select a different row by name.

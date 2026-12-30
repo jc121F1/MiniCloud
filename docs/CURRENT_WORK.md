@@ -34,9 +34,9 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-028](tasks/MC-028-owner-bootstrap.md) | backlog | P1 | unassigned | Bootstrap and verify the first account |
 | [MC-029](tasks/MC-029-launch-configuration.md) | backlog | P1 | unassigned | Apply process configuration and resource limits |
 | [MC-030](tasks/MC-030-instance-readiness.md) | backlog | P1 | unassigned | Report application readiness separately from lifecycle |
-| [MC-031](tasks/MC-031-instance-diagnostics.md) | backlog | P1 | unassigned | Read bounded logs and startup errors |
+| [MC-031](tasks/MC-031-instance-diagnostics.md) | approved | P1 | unassigned | Read bounded logs and startup errors |
 | [MC-032](tasks/MC-032-launch-recovery.md) | backlog | P1 | unassigned | Verify full launch replay and restart recovery |
-| [MC-033](tasks/MC-033-delegated-operations.md) | backlog | P1 | unassigned | Verify scoped operator access end to end |
+| [MC-033](tasks/MC-033-delegated-operations.md) | approved | P1 | unassigned | Verify scoped operator access end to end |
 | [MC-034](tasks/MC-034-scriptable-deployment.md) | backlog | P1 | unassigned | Deploy and clean up through a resumable client |
 | [MC-035](tasks/MC-035-release-trial.md) | backlog | P1 | unassigned | Run the cold-host Atlas release trial |
 | [MC-036](tasks/MC-036-auth-request-validation.md) | done | P2 | coordinator | Return a clear 400 for a badly formed Auth request |

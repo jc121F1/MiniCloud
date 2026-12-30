@@ -558,6 +558,61 @@ class InstanceServiceEndToEndTest {
         }
     }
 
+    @Order(120)
+    @Nested class DiagnosticsBlock {
+        @Test
+        void readsBothStreamsWithinBoundsAfterExit() throws Exception {
+            String id = create(List.of("-c", "echo first; sleep 1; echo second >&2; sleep 1; echo third; exit 17"));
+            try {
+                awaitOutcome(id, "EXITED");
+                var all = instanceApi.diagnoseInstanceV1(id, null, null);
+                Assertions.assertThat(all.getExitCode()).isEqualTo(17);
+                Assertions.assertThat(all.getLogsAvailable()).isTrue();
+                Assertions.assertThat(all.getTruncated()).isFalse();
+                Assertions.assertThat(all.getEntries()).extracting(entry -> entry.getStream() + ":" + entry.getMessage())
+                        .containsExactly("stdout:first", "stderr:second", "stdout:third");
+                var newest = instanceApi.diagnoseInstanceV1(id, 1, null);
+                Assertions.assertThat(newest.getTruncated()).isTrue();
+                Assertions.assertThat(newest.getEntries()).singleElement()
+                        .satisfies(entry -> Assertions.assertThat(entry.getMessage()).isEqualTo("third"));
+                var since = instanceApi.diagnoseInstanceV1(id, null, all.getEntries().get(1).getTimestamp());
+                Assertions.assertThat(since.getEntries()).containsExactlyElementsOf(all.getEntries().subList(1, 3));
+            } finally {
+                instanceApi.deleteInstanceV1WithHttpInfo(id);
+            }
+        }
+
+        @Test
+        void separatesSilentExitFromACommandThatCannotStart() throws Exception {
+            String silent = create(List.of("-c", "exit 0"));
+            String broken = instanceApi.createInstanceV1(new CreateInstanceRequest().cpu(1).memory(32)
+                    .name("diagnostics-" + UUID.randomUUID()).command("/no/such/executable")).getId();
+            try {
+                awaitOutcome(silent, "EXITED");
+                Assertions.assertThat(instanceApi.diagnoseInstanceV1(silent, null, null).getEntries()).isEmpty();
+                awaitOutcome(broken, "START_FAILED");
+                var response = instanceApi.diagnoseInstanceV1(broken, null, null);
+                Assertions.assertThat(response.getExitCode()).isEqualTo(127);
+                Assertions.assertThat(response.toString()).doesNotContain("runc create", "OCI runtime", "/no/such/executable");
+            } finally {
+                instanceApi.deleteInstanceV1WithHttpInfo(silent);
+                instanceApi.deleteInstanceV1WithHttpInfo(broken);
+            }
+        }
+
+        private String create(List<String> args) throws ApiException {
+            return instanceApi.createInstanceV1(new CreateInstanceRequest().cpu(1).memory(32)
+                    .name("diagnostics-" + UUID.randomUUID()).command("/bin/sh").args(args)).getId();
+        }
+
+        private void awaitOutcome(String id, String outcome) {
+            // The row settles to STOPPED before deletion is accepted.
+            Awaitility.await().atMost(ASYNC_OPERATION_TIMEOUT).pollInterval(ASYNC_OPERATION_POLL_INTERVAL)
+                    .until(() -> instanceApi.describeInstanceV1(id).getState() != InstanceState.STARTING
+                            && outcome.equals(instanceApi.diagnoseInstanceV1(id, null, null).getOutcome().getValue()));
+        }
+    }
+
     @SneakyThrows
     private void assertInstanceStateEventually(InstanceState expectedState) {
         Awaitility.await("instance " + instanceId + " to become " + expectedState)
