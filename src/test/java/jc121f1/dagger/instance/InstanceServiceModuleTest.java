@@ -9,7 +9,7 @@ class InstanceServiceModuleTest {
     void createsDockerClientWithoutRegistryCredentials() {
         InstanceWebServiceComponent component = DaggerInstanceWebServiceComponent.create();
         try (var resources = component.runtimeResources()) {
-            assertThat(component.dockerClient()).isNotNull();
+            assertThat(component.dockerClient().pullImageCmd("example/app").getAuthConfig()).isNull();
         }
     }
 }

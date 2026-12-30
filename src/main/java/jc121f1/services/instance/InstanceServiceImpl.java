@@ -16,6 +16,8 @@ import jc121f1.model.instance.api.request.StartInstanceRequest;
 import jc121f1.model.instance.api.request.StopInstanceRequest;
 import jc121f1.model.instance.dao.Instance;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.ImageResolver;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.ComputeOutcomeException;
 import jc121f1.model.instance.ComputeStatus;
@@ -50,6 +52,7 @@ import java.util.function.Consumer;
 public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public static final Duration DEFAULT_STARTUP_DEADLINE = Duration.ofSeconds(120);
     public static final Duration DEFAULT_SHUTDOWN_DRAIN_DEADLINE = Duration.ofSeconds(5);
+    private final ImagePolicy images = ImagePolicy.configured();
     private final Clock clock;
     private final Duration startupDeadline;
     private final Duration shutdownDrainDeadline;
@@ -65,6 +68,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private final LifecycleActivity activity = new LifecycleActivity();
     private InstanceReconciler reconciler;
     private boolean initialized;
+    private final ReadinessReader readiness;
     private boolean subscribed;
     private volatile boolean closed;
     private volatile long startupDeadlineNanos;
@@ -102,6 +106,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         this.computeBackend = computeBackend;
         this.eventBus = eventBus;
         this.instanceStore = instanceStore;
+        this.readiness = new ReadinessReader(computeBackend, instanceStore);
         this.authorizationService = authorizationService;
         this.startupDeadline = startupDeadline;
         this.shutdownDrainDeadline = shutdownDrainDeadline;
@@ -187,6 +192,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 reconciler.close();
             }
             closed = true;
+            readiness.close();
             unsubscribe = subscribed;
             subscribed = false;
         }
@@ -224,12 +230,27 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             Instance instance = instanceStore.get(request.instanceId()).join()
                     .orElseThrow(() -> new ResourceNotFoundException("Instance not found " + request.instanceId()));
             authorize(caller, InstanceAction.DESCRIBE, instance);
-            return instance;
+            return readiness.read(List.of(instance)).getFirst();
         } else {
             Instance instance = instanceStore.getByName(request.name()).join()
                     .orElseThrow(() -> new ResourceNotFoundException("Instance not found " + request.name()));
             authorize(caller, InstanceAction.DESCRIBE, instance);
-            return instance;
+            return readiness.read(List.of(instance)).getFirst();
+        }
+    }
+
+    // V1 targets the primary key only. A missing ID must never select a different row by name.
+    private void mutateById(AuthenticatedSession caller, String instanceId, Consumer<Instance> mutation) {
+        Objects.requireNonNull(caller, "caller");
+        requireOpen();
+        validateIdentifierRequest(new GetInstanceRequest(instanceId, null));
+        Instance target = instanceStore.get(instanceId, true).join()
+                .orElseThrow(() -> new ResourceNotFoundException("Instance not found: " + instanceId));
+        try {
+            mutation.accept(target);
+        } catch (ConflictException conflict) {
+            // A principal allowed to mutate this resource may lack permission to describe its state.
+            throw new ConflictException("Instance operation conflicts with the current configuration or state");
         }
     }
 
@@ -306,6 +327,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                         .join().orElse(null);
                 if (concurrentHolder == null) {
                     RuntimeException cause = operationFailure(error);
+                    if (cause instanceof ConflictException && request.containerPort() != null) {
+                        throw new ConflictException("Instance name or host port is already in use");
+                    }
                     if (cause instanceof ConflictException) {
                         throw new ConflictException("An instance with name '" + request.name() + "' already exists");
                     }
@@ -326,7 +350,13 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private Instance matchClientTokenHolder(Instance holder, CreateInstanceRequest request) {
         if (!Objects.equals(holder.name(), request.name())
                 || holder.cpu() != request.cpu()
-                || holder.memory() != request.memory()) {
+                || holder.memory() != request.memory()
+                || !Objects.equals(holder.command(), request.command())
+                || !holder.args().equals(request.args())
+                || !holder.env().equals(request.env())
+                || !Objects.equals(holder.containerPort(), request.containerPort())
+                || !Objects.equals(holder.hostPort(), request.hostPort())
+                || !Objects.equals(Boolean.TRUE.equals(holder.imageExplicit()) ? holder.image() : null, request.image())) {
             throw new ConflictException("clientToken was already used with different parameters");
         }
         return holder.copyOf();
@@ -348,7 +378,36 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             CreateInstanceRequest request,
             String clientToken
     ) {
+        LaunchValidation.check(request);
+        String image = images.select(request.image());
+        if (computeBackend instanceof DockerComputeBackend docker) {
+            docker.validateLimits(request.cpu(), request.memory());
+        }
+        String digest = null;
+        if (computeBackend instanceof ImageResolver resolver) {
+            digest = Objects.requireNonNull(resolver.resolveImage(image), "Missing image digest");
+        } else if (request.image() != null || !Instance.LEGACY_IMAGE.equals(image)) {
+            throw new ValidationException("Backend does not support image selection");
+        }
+        requireOpen(); // A slow pull can outlive a shutdown.
+        Integer assignedPort = null;
+        if (request.containerPort() != null) {
+            if (!(computeBackend instanceof PortAllocator allocator)) {
+                throw new ValidationException("Backend does not support port publishing");
+            }
+            assignedPort = allocator.selectHostPort(request.hostPort());
+        }
         return Instance.builder()
+                .image(image)
+                // Missing marker identifies historical rows. False records an omitted image even if the default moves.
+                .imageExplicit(digest == null ? null : request.image() != null)
+                .imageDigest(digest)
+                .command(request.command())
+                .args(request.args())
+                .env(request.env())
+                .containerPort(request.containerPort())
+                .hostPort(request.hostPort())
+                .assignedHostPort(assignedPort)
                 .cpu(request.cpu())
                 .name(request.name())
                 .memory(request.memory())
@@ -363,7 +422,14 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     private void persistAndStart(Instance createdInstance) {
         activity.enter(createdInstance.id());
         try {
-            instanceStore.create(createdInstance).join();
+            try {
+                instanceStore.create(createdInstance).join();
+            } catch (CompletionException failure) {
+                if (createdInstance.containerPort() != null && operationFailure(failure) instanceof ConflictException) {
+                    throw new ConflictException("Instance name or host port is already in use");
+                }
+                throw failure;
+            }
             start(createdInstance);
         } finally {
             activity.leave(createdInstance.id());
@@ -371,11 +437,48 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void start(Instance createdInstance) {
-        observeOperation(createdInstance, () -> createInstance(createdInstance)
-                .thenCompose(ignored -> {
+        Supplier<CompletableFuture<Void>> launch = () -> createInstance(createdInstance).thenCompose(ignored -> {
+            requireOpen();
+            return computeBackend.start(createdInstance);
+        });
+        launchAndObserve(createdInstance, launch, true);
+    }
+
+    private void launchAndObserve(Instance instance, Supplier<CompletableFuture<Void>> launch, boolean creating) {
+        if (instance.containerPort() == null) {
+            observeOperation(instance, launch, InstanceState.RUNNING);
+            return;
+        }
+        // Docker binds on start. Do not acknowledge a published endpoint before learning the bind outcome.
+        try {
+            trackOperation(instance, () -> invokeBackend(launch).handle((ignored, failure) -> {
+                if (failure != null && operationFailure(failure) instanceof PortAllocator.BindConflict) {
                     requireOpen();
-                    return computeBackend.start(createdInstance);
-                }), InstanceState.RUNNING);
+                    if (!creating) {
+                        // Preserve the stopped container, its allocation and the original client token.
+                        return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STOPPED).build())
+                                .thenCompose(restored -> CompletableFuture.<Void>failedFuture(
+                                        new ConflictException("Host port is already in use")));
+                    }
+                    // Reserve cleanup conditionally before touching the newly created container. A failed
+                    // cleanup leaves DELETING, so restart can finish releasing all three unique locks.
+                    return instanceStore.update(instance, instance.toBuilder()
+                                    .state(InstanceState.DELETING).build())
+                            .thenCompose(reserved -> deleteReservedInstance(reserved, false))
+                            .thenCompose(deleted -> CompletableFuture.<Void>failedFuture(
+                                    new ConflictException("Host port is already in use")));
+                }
+                CompletableFuture<Void> result = failure == null ? CompletableFuture.completedFuture(null)
+                        : CompletableFuture.failedFuture(failure);
+                return observeOperation(instance, result, InstanceState.RUNNING, false).thenRun(() -> {
+                    if (failure != null) {
+                        throw new IllegalStateException("Published start was not confirmed", failure);
+                    }
+                });
+            }).thenCompose(result -> result)).join();
+        } catch (CompletionException error) {
+            throw operationFailure(error);
+        }
     }
 
     @Override
@@ -384,11 +487,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireOpen();
         authorizationService.authorize(caller, InstanceAction.LIST, accountResource(caller.accountId()));
         validateRequest(request);
-        return instanceStore.list().join().stream()
+        List<Instance> visible = instanceStore.list().join().stream()
                 .filter(instance -> caller.accountId().equals(instance.accountId()))
                 .filter(instance -> authorizationService.evaluate(caller, InstanceAction.DESCRIBE,
                         instanceResource(instance)).outcome() == AuthorizationDecision.Outcome.ALLOW)
                 .toList();
+        // Apply pagination after authorization and before any Docker observations.
+        if (request.limit() != null) {
+            visible = visible.stream().filter(row -> request.after() == null || row.id().compareTo(request.after()) > 0)
+                    .sorted(java.util.Comparator.comparing(Instance::id)).limit(request.limit()).toList();
+        }
+        return readiness.read(visible);
     }
 
     private List<Instance> list() {
@@ -399,16 +508,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance delete(AuthenticatedSession caller, DeleteInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance remove;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        remove = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return deleteInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void deleteById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> deleteInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance deleteInstanceForCaller(AuthenticatedSession caller, Instance remove, String identifier) {
         authorize(caller, InstanceAction.DELETE, remove);
         if (!remove.state().isDeletable()) {
             throw new ConflictException("Instance {" + identifier + "} has an operation in progress. "
@@ -449,16 +559,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance stop(AuthenticatedSession caller, StopInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance stop;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        stop = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return stopInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void stopById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> stopInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance stopInstanceForCaller(AuthenticatedSession caller, Instance stop, String identifier) {
         authorize(caller, InstanceAction.STOP, stop);
 
         activity.enter(stop.id());
@@ -482,16 +593,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public Instance start(AuthenticatedSession caller, StartInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
-        Instance start;
-        String identifier;
-
         validateIdentifierRequest(request);
-        if (request.instanceId() != null) {
-            identifier = request.instanceId();
-        } else {
-            identifier = request.name();
-        }
-        start = get(identifier);
+        String identifier = request.instanceId() == null ? request.name() : request.instanceId();
+        return startInstanceForCaller(caller, get(identifier), identifier);
+    }
+
+    @Override
+    public void startById(AuthenticatedSession caller, String instanceId) {
+        mutateById(caller, instanceId, target -> startInstanceForCaller(caller, target, instanceId));
+    }
+
+    private Instance startInstanceForCaller(AuthenticatedSession caller, Instance start, String identifier) {
         authorize(caller, InstanceAction.START, start);
         activity.enter(start.id());
         try {
@@ -510,7 +622,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void startInstance(Instance instance) {
-        observeOperation(instance, () -> computeBackend.start(instance), InstanceState.RUNNING);
+        launchAndObserve(instance, () -> computeBackend.start(instance), false);
     }
 
     private void authorize(AuthenticatedSession caller, InstanceAction action, Instance instance) {
@@ -595,7 +707,11 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                             case RUNNING -> InstanceState.RUNNING;
                             case STOPPED -> InstanceState.STOPPED;
                             case MISSING -> InstanceState.MISSING;
+                            case IMAGE_MISMATCH -> null;
                         };
+                        if (completionState == null) {
+                            return null;
+                        }
                     } else if (uncertainTransportFailure(cause)) {
                         // The SDK can wrap a lost create response. Recovery must first discover the labeled container.
                         return null;
@@ -679,34 +795,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private void handleHealthEvent(InstanceHealthEvent event) {
-        if (closed) {
-            return;
-        }
-        switch (event.action()) {
-            case UNHEALTHY:
-                instanceStore.get(event.instanceId())
-                        .thenAccept(optional -> optional.ifPresent(instance -> {
-                            if (!closed && instance.state() == InstanceState.RUNNING) {
-                                setInstanceState(instance, InstanceState.MISSING);
-                            }
-                        })).exceptionally(error -> {
-                            log.warn("Unable to apply health event for instance {}", event.instanceId(), error);
-                            return null;
-                        });
-                break;
-            case HEALTHY:
-                instanceStore.get(event.instanceId())
-                        .thenAccept(optional -> optional.ifPresent(instance -> {
-                            if (!closed && instance.state() == InstanceState.MISSING) {
-                                setInstanceState(instance, InstanceState.RUNNING);
-                            }
-                        })).exceptionally(error -> {
-                            log.warn("Unable to apply health event for instance {}", event.instanceId(), error);
-                            return null;
-                        });
-                break;
-            default:
-        }
+        // Health events may arrive late. Invalidate an overlapping read, never change lifecycle intent.
+        readiness.invalidate(event.instanceId());
     }
 
     private Instance replaceInstance(Instance previous, Instance newInstance) {
@@ -725,11 +815,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             Instance instance,
             InstanceState state
     ) {
-        return replaceInstance(instance,
-                instance.toBuilder()
-                        .state(state)
-                        .build()
-        );
+        var updated = instance.toBuilder().state(state);
+        if (computeBackend instanceof DockerComputeBackend) {
+            if (state == InstanceState.STOPPING) {
+                updated.stopRequested(true);
+            } else if (state == InstanceState.STARTING) {
+                updated.stopRequested(null);
+            }
+        }
+        Instance result = replaceInstance(instance, updated.build());
+        readiness.invalidate(instance.id());
+        return result;
     }
 
     private void requireRecoveryActive() {
@@ -743,10 +839,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireRecoveryActive();
         return instanceStore.list().thenCompose(instances -> {
             requireRecoveryActive();
-            if (instances.isEmpty()) {
-                return CompletableFuture.completedFuture(null);
-            }
-            Map<String, ComputeStatus> statuses = computeBackend.describeStatuses(instances);
+            Map<String, ComputeStatus> statuses = instances.isEmpty()
+                    ? Map.of() : computeBackend.describeStatuses(instances);
             CompletableFuture<Void> recovery = CompletableFuture.completedFuture(null);
             for (Instance instance : instances) {
                 recovery = recovery.thenCompose(ignored -> {
@@ -760,6 +854,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileInstance(Instance instance, ComputeStatus status) {
+        if (status == ComputeStatus.IMAGE_MISMATCH) {
+            log.warn("Deferring recovery for instance {} because the Docker image differs from its pin", instance.id());
+            return CompletableFuture.completedFuture(null);
+        }
         return switch (instance.state()) {
             case RUNNING -> reconcileRunning(instance, status);
             case STOPPED -> reconcileStopped(instance, status);
@@ -770,9 +868,25 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         };
     }
 
+    private CompletableFuture<Void> verifyRunningPublication(Instance instance) {
+        if (instance.containerPort() != null && computeBackend instanceof DockerComputeBackend docker) {
+            return invokeBackend(() -> docker.verifyPublication(instance));
+        }
+        return CompletableFuture.completedFuture(null);
+    }
+
     private CompletableFuture<Void> reconcileRunning(Instance instance, ComputeStatus status) {
         if (status == ComputeStatus.RUNNING) {
-            return CompletableFuture.completedFuture(null);
+            return verifyRunningPublication(instance).exceptionally(failure -> {
+                requireRecoveryActive();
+                if (operationFailure(failure) instanceof PortAllocator.PublicationMismatch) {
+                    log.warn("Quarantining instance {} with mismatched published port", instance.id());
+                    setInstanceState(instance, InstanceState.MISSING);
+                } else {
+                    log.warn("Deferring publication check for instance {}", instance.id(), failure);
+                }
+                return null;
+            });
         }
         return instanceStore.update(instance, instance.toBuilder().state(InstanceState.STARTING).build())
                 .thenCompose(reserved -> {
@@ -793,6 +907,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     }
 
     private CompletableFuture<Void> reconcileToRunning(Instance instance, ComputeStatus status) {
+        if (status == ComputeStatus.RUNNING) {
+            return verifyRunningPublication(instance);
+        }
         switch (status) {
             case MISSING -> {
                 return createInstance(instance)

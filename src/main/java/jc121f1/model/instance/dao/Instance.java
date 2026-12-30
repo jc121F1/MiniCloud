@@ -17,6 +17,8 @@ import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbParti
 import software.amazon.awssdk.enhanced.dynamodb.mapper.annotations.DynamoDbSecondaryPartitionKey;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 @Builder(toBuilder = true)
 @JsonDeserialize(builder = Instance.InstanceBuilder.class)
@@ -24,6 +26,19 @@ import java.time.Instant;
 public record Instance(@OpenApiRequired String name,
                        @OpenApiRequired int cpu,
                        @OpenApiRequired int memory,
+                       @OpenApiRequired String image,
+                       String imageDigest,
+                       String command,
+                       List<String> args,
+                       Map<String, String> env,
+                       Integer containerPort,
+                       Integer hostPort,
+                       Integer assignedHostPort,
+                       String hostAddress,
+                       @DynamoDbIgnore String readiness,
+                       @DynamoDbIgnore String readinessReason,
+                       @JsonIgnore @OpenApiIgnore Boolean stopRequested,
+                       @JsonIgnore @OpenApiIgnore Boolean imageExplicit,
                        @JsonIgnore @OpenApiIgnore String clientToken,
                        @OpenApiRequired String id,
                        @JsonIgnore @OpenApiIgnore String accountId,
@@ -35,6 +50,27 @@ public record Instance(@OpenApiRequired String name,
                        @JsonSerialize(using = TruncatedInstantSerializer.class)
                        @JsonDeserialize(using = TruncatedInstantDeserializer.class)
                        Instant createdAt) {
+    public static final String LEGACY_IMAGE = "jc121f1/alpine";
+
+    public Instance {
+        if (readiness == null || readinessReason == null) {
+            readiness = "UNKNOWN";
+            readinessReason = "OBSERVATION_UNAVAILABLE";
+        }
+        if (hostAddress != null && (assignedHostPort == null || !"127.0.0.1".equals(hostAddress))) {
+            throw new IllegalArgumentException("Only loopback port mappings are supported");
+        }
+        if (assignedHostPort != null) {
+            hostAddress = "127.0.0.1";
+        }
+        args = args == null ? List.of() : List.copyOf(args);
+        env = env == null ? Map.of() : Map.copyOf(env);
+        // Rows written before image selection always used this image, independent of today's default.
+        if (image == null) {
+            image = LEGACY_IMAGE;
+        }
+    }
+
     @DynamoDbIgnore
     @OpenApiIgnore
     public long memoryInBytes() {
@@ -43,6 +79,18 @@ public record Instance(@OpenApiRequired String name,
 
     @JsonPOJOBuilder(withPrefix = "")
     public static class InstanceBuilder {
+
+        @DynamoDbIgnore
+        public InstanceBuilder readiness(String readiness) {
+            this.readiness = readiness;
+            return this;
+        }
+
+        @DynamoDbIgnore
+        public InstanceBuilder readinessReason(String readinessReason) {
+            this.readinessReason = readinessReason;
+            return this;
+        }
 
         @DynamoDbPartitionKey
         public InstanceBuilder id(String id) {

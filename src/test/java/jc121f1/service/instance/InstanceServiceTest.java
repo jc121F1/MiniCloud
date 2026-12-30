@@ -778,76 +778,17 @@ public class InstanceServiceTest {
                 Mockito.verify(eventBus).subscribe(Mockito.eq(InstanceHealthEvent.class), Mockito.any());
             }
 
-            @Nested class And_an_instance_unhealthy_event_is_received {
-                Instance instanceBefore;
-                Instance instanceAfter;
-                @BeforeEach
-                void setup() {
-                    instanceBefore =  instanceService.create(CALLER, CreateInstanceRequest.builder()
-                            .name(INSTANCE_NAME)
-                            .cpu(DEFAULT_CPU)
-                            .memory(DEFAULT_MEMORY)
-                            .build());
-
-                    eventBus.publish(new InstanceHealthEvent(instanceBefore.id(), EventAction.UNHEALTHY));
-
-                    Awaitility.await()
-                            .untilAsserted(() -> {
-                                instanceAfter = instanceService.get(CALLER,
-                                        GetInstanceRequest.builder()
-                                                .instanceId(instanceBefore.id())
-                                                .build());
-
-                                Assertions.assertThat(instanceAfter.state())
-                                        .isEqualTo(InstanceState.MISSING);
-                            });
-                }
-
-                @Test void Instance_should_be_marked_missing() {
-                    Assertions.assertThat(instanceAfter.state()).isEqualTo(InstanceState.MISSING);
-                }
-            }
-
-            @Nested class And_a_missing_instance_receives_a_healthy_event {
-                Instance instanceBefore;
-                Instance instanceAfter;
-                @BeforeEach
-                void setup() {
-                    instanceBefore =  instanceService.create(CALLER, CreateInstanceRequest.builder()
-                            .name(INSTANCE_NAME)
-                            .cpu(DEFAULT_CPU)
-                            .memory(DEFAULT_MEMORY)
-                            .build());
-
-                    eventBus.publish(new InstanceHealthEvent(instanceBefore.id(), EventAction.UNHEALTHY));
-
-                    Awaitility.await()
-                            .untilAsserted(() -> {
-                                instanceAfter = instanceService.get(CALLER,
-                                        GetInstanceRequest.builder()
-                                                .instanceId(instanceBefore.id())
-                                                .build());
-
-                                Assertions.assertThat(instanceAfter.state())
-                                        .isEqualTo(InstanceState.MISSING);
-                            });
-
-                    eventBus.publish(new InstanceHealthEvent(instanceBefore.id(), EventAction.HEALTHY));
-
-                    Awaitility.await()
-                            .untilAsserted(() -> {
-                                instanceAfter = instanceService.get(CALLER,
-                                        GetInstanceRequest.builder()
-                                                .instanceId(instanceBefore.id())
-                                                .build());
-                                Assertions.assertThat(instanceAfter.state())
-                                        .isEqualTo(InstanceState.RUNNING);
-                            });
-                }
-
-                @Test void Instance_should_be_marked_running() {
-                    Assertions.assertThat(instanceAfter.state()).isEqualTo(InstanceState.RUNNING);
-                }
+            @Test
+            @SuppressWarnings("unchecked")
+            void unhealthyEventsDoNotRewriteRunningLifecycle() {
+                Instance created = instanceService.create(CALLER, CreateInstanceRequest.builder()
+                        .name(INSTANCE_NAME).cpu(DEFAULT_CPU).memory(DEFAULT_MEMORY).build());
+                org.mockito.ArgumentCaptor<java.util.function.Consumer<InstanceHealthEvent>> handler =
+                        org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+                Mockito.verify(eventBus).subscribe(Mockito.eq(InstanceHealthEvent.class), handler.capture());
+                handler.getValue().accept(new InstanceHealthEvent(created.id(), EventAction.UNHEALTHY));
+                Assertions.assertThat(instanceService.get(CALLER, new GetInstanceRequest(created.id(), null)).state())
+                        .isEqualTo(InstanceState.RUNNING);
             }
 
             @Nested class And_a_non_missing_instance_receives_a_healthy_event {

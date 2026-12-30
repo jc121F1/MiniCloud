@@ -1,4 +1,8 @@
 package jc121f1.model.instance.api.request;
 
-public class ListInstanceRequest {
+/** The legacy endpoint requests all visible rows. V1 supplies its validated cursor and page size. */
+public record ListInstanceRequest(String after, Integer limit) {
+    public ListInstanceRequest() {
+        this(null, null);
+    }
 }

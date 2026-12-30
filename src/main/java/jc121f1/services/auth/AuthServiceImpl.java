@@ -2,6 +2,8 @@ package jc121f1.services.auth;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jc121f1.common.PasswordUtil;
+import jc121f1.common.validation.FieldViolation;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.AuthenticateRequest;
 import jc121f1.model.auth.api.request.CreateUserRequest;
 import jc121f1.model.auth.api.request.DeleteUserRequest;
@@ -21,6 +23,7 @@ import jc121f1.model.authz.ResourceReference;
 import jc121f1.model.authz.ServiceId;
 import jc121f1.services.auth.authorization.AuthAction;
 import jc121f1.services.auth.authorization.AuthResourceType;
+import jc121f1.services.auth.exceptions.AuthValidationException;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.authz.audit.AuthorizationAudit;
 import jc121f1.services.authz.audit.AuthorizationAuditEvent;
@@ -32,7 +35,6 @@ import jc121f1.services.auth.store.SessionStore;
 import jc121f1.services.auth.store.UserStore;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
-import jc121f1.services.instance.exceptions.ValidationException;
 
 import javax.inject.Inject;
 import java.security.SecureRandom;
@@ -42,6 +44,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAmount;
 import java.util.Base64;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -113,6 +116,7 @@ public class AuthServiceImpl implements AuthService {
 
     private User createUserInternal(CreateUserRequest createUserRequest) {
         requireRequest(createUserRequest);
+        requireValidShape(createUserRequest);
         requireText(createUserRequest.userEmail(), "email");
         requireText(createUserRequest.password(), "password");
         if (createUserRequest.accountId() != null) {
@@ -130,7 +134,7 @@ public class AuthServiceImpl implements AuthService {
             Account account = accountStore.get(accountId).join()
                     .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
             if (account.status() != Account.AccountStatus.ACTIVE) {
-                throw new ValidationException("Cannot add user to a non-active account");
+                throw new AuthValidationException("Cannot add user to a non-active account");
             }
         }
 
@@ -388,24 +392,24 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private static <T> T requireRequest(T request, java.util.function.Consumer<T> shapeValidator) {
-        try {
-            return jc121f1.common.validation.RequestValidator.validate(request, shapeValidator);
-        } catch (jc121f1.common.validation.RequestValidationException error) {
-            throw new ValidationException(error.getMessage(), error.violations());
-        }
+        return jc121f1.common.validation.RequestValidator.validate(request, shapeValidator);
     }
 
     private static void requireRequestReference(Object request) {
         if (request == null) {
-            throw new ValidationException("Request validation failed",
-                    java.util.List.of(new jc121f1.common.validation.FieldViolation("request", "required")));
+            throw new RequestValidationException(List.of(new FieldViolation("request", "required")));
         }
     }
 
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new ValidationException(field + " is required",
-                    java.util.List.of(new jc121f1.common.validation.FieldViolation(field, "required")));
+            throw new RequestValidationException(List.of(new FieldViolation(field, "required")));
+        }
+    }
+
+    private static void requireValidShape(CreateUserRequest request) {
+        if (request.invalidShape()) {
+            throw new RequestValidationException(List.of(new FieldViolation("request", "invalid_format")));
         }
     }
 }

@@ -84,6 +84,95 @@ class InstanceReconcilerTest {
         Mockito.verify(events).publish(new InstanceRepairEvent(ID, intent, status, result, action));
     }
 
+    @ParameterizedTest
+    @CsvSource({"STARTING,RUNNING", "RUNNING,STOPPED", "STOPPED,RUNNING", "DELETING,RUNNING"})
+    void quarantinesWrongBuildBeforeAnyRepair(InstanceState intent, ComputeStatus status) {
+        fixture(intent, status);
+        current = current.toBuilder().imageDigest("sha256:" + "a".repeat(64)).build();
+        Container replacement = Mockito.mock(Container.class);
+        Mockito.when(replacement.getLabels()).thenReturn(Map.of(DockerComputeBackend.INSTANCE_LABEL_KEY, ID));
+        Mockito.when(replacement.getNames()).thenReturn(new String[] {"/MiniCloud-" + ID});
+        Mockito.when(replacement.getId()).thenReturn("replacement");
+        Mockito.when(replacement.getState()).thenReturn(status == ComputeStatus.RUNNING ? "running" : "exited");
+        Mockito.when(replacement.getImageId()).thenReturn("sha256:" + "b".repeat(64));
+        DockerInventory inventory = DockerInventory.from(List.of(replacement));
+        assertThat(inventory.owned().get(ID).getImageId()).isEqualTo(replacement.getImageId());
+        Mockito.when(docker.inventory()).thenReturn(inventory);
+        loop.runOnce();
+        Mockito.verify(docker).inventory();
+        Mockito.verify(docker).refreshMapping(Mockito.eq(ID),
+                Mockito.argThat(container -> container.getStatus() == ComputeStatus.IMAGE_MISMATCH));
+        Mockito.verifyNoMoreInteractions(docker);
+        Mockito.verify(store, Mockito.never()).update(Mockito.any(), Mockito.any());
+        Mockito.verify(store, Mockito.never()).delete(Mockito.any());
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, intent,
+                ComputeStatus.IMAGE_MISMATCH, null, Action.QUARANTINE));
+    }
+
+    @Test
+    void legacyMissingRowRecoversOnlyAfterVerifiedHealthyOwnershipWithoutRestart() {
+        fixture(InstanceState.MISSING, ComputeStatus.RUNNING);
+        Mockito.when(docker.canRecoverMissing(current)).thenReturn(false, true);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.MISSING);
+        Mockito.verifyNoInteractions(events);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+        assertThat(current.revision()).isEqualTo(8L);
+        Mockito.verify(docker, Mockito.never()).start(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).create(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
+    void runningPortDriftQuarantinesOnlyAConfirmedMismatch() {
+        fixture(InstanceState.RUNNING, ComputeStatus.RUNNING);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.verifyPublication(current))
+                .thenReturn(CompletableFuture.completedFuture(null))
+                .thenReturn(CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException()))
+                .thenReturn(CompletableFuture.failedFuture(
+                        new jc121f1.services.instance.compute.PortAllocator.PublicationMismatch()));
+        loop.runOnce();
+        loop.runOnce();
+        assertThat(current.revision()).isEqualTo(7L);
+        Mockito.verifyNoInteractions(events);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.MISSING);
+        assertThat(current.assignedHostPort()).isEqualTo(51234);
+        Mockito.verify(events).publish(new InstanceRepairEvent(ID, InstanceState.RUNNING, ComputeStatus.RUNNING,
+                InstanceState.MISSING, Action.QUARANTINE));
+        Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
+    void interruptedPublishedStartNeedsALiveBindingBeforeCompletion() {
+        fixture(InstanceState.STARTING, ComputeStatus.RUNNING);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.verifyPublication(current))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("unverified")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.STARTING);
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.RUNNING);
+        Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
+    @Test
+    void confirmedRollbackDuringRepairPreservesTheStoppedAllocation() {
+        fixture(InstanceState.STARTING, ComputeStatus.STOPPED);
+        current = current.toBuilder().containerPort(80).assignedHostPort(51234).build();
+        Mockito.when(docker.start(current)).thenReturn(CompletableFuture.failedFuture(
+                new jc121f1.services.instance.compute.PortAllocator.BindConflict()));
+        loop.runOnce();
+        assertThat(current.state()).isEqualTo(InstanceState.STOPPED);
+        assertThat(current.assignedHostPort()).isEqualTo(51234);
+        Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+    }
+
     @Test
     void completesExplicitDeletionOnlyAfterDocker() {
         fixture(InstanceState.DELETING, ComputeStatus.RUNNING);

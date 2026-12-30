@@ -6,6 +6,9 @@ import jc121f1.model.instance.InstanceState;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.InstanceServiceImpl;
 import jc121f1.services.instance.compute.ComputeBackend;
+import jc121f1.services.instance.compute.PortAllocator;
+import jc121f1.services.instance.compute.docker.DockerComputeBackend;
+import jc121f1.services.instance.compute.docker.EventAction;
 import jc121f1.services.instance.events.EventBus;
 import jc121f1.services.instance.events.InstanceHealthEvent;
 import jc121f1.services.instance.store.InstanceStore;
@@ -71,6 +74,98 @@ class InstanceStartupTest {
         } finally {
             rows.complete(List.of());
             service.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void healthCannotRestoreMissingInstanceBeforeStartupChecksThePin() throws Exception {
+        Instance missing = Instance.builder().id("i-1").state(InstanceState.MISSING)
+                .imageDigest("sha256:" + "a".repeat(64)).build();
+        CompletableFuture<List<Instance>> scan = new CompletableFuture<>();
+        Mockito.when(store.list()).thenReturn(scan);
+        Mockito.when(store.get("i-1")).thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(missing)));
+        Mockito.when(backend.describeStatuses(List.of(missing)))
+                .thenReturn(Map.of("i-1", ComputeStatus.IMAGE_MISMATCH));
+        CompletableFuture<Void> startup = CompletableFuture.runAsync(service::initialize);
+        try {
+            Mockito.verify(store, Mockito.timeout(2000)).list();
+            ArgumentCaptor<Consumer<InstanceHealthEvent>> consumer = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(InstanceHealthEvent.class), consumer.capture());
+            consumer.getValue().accept(new InstanceHealthEvent("i-1", EventAction.HEALTHY));
+            scan.complete(List.of(missing));
+            startup.get(2, TimeUnit.SECONDS);
+            Mockito.verify(backend).describeStatuses(List.of(missing));
+            Mockito.verifyNoMoreInteractions(store, backend);
+        } finally {
+            scan.complete(List.of(missing));
+            service.close();
+        }
+    }
+
+    @Test
+    void startupDefersMismatchedImageWithoutAcceptingOrRecreatingIt() {
+        Instance starting = Instance.builder().id("i-1").state(InstanceState.STARTING).build();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(starting)));
+        Mockito.when(backend.describeStatuses(List.of(starting)))
+                .thenReturn(Map.of("i-1", ComputeStatus.IMAGE_MISMATCH));
+        try (service) {
+            service.initialize();
+            Mockito.verify(store).list();
+            Mockito.verify(backend).describeStatuses(List.of(starting));
+            Mockito.verifyNoMoreInteractions(store, backend);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void startupQuarantinesOnlyConfirmedPortDriftAndHealthCannotBypassVerification() {
+        DockerComputeBackend docker = Mockito.mock();
+        Instance running = Instance.builder().id("i-web").state(InstanceState.RUNNING)
+                .containerPort(80).assignedHostPort(50123).build();
+        Instance uncertain = running.toBuilder().id("i-unknown").assignedHostPort(50124).build();
+        Instance missing = running.toBuilder().state(InstanceState.MISSING).build();
+        var rows = List.of(uncertain, running);
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(rows));
+        Mockito.when(docker.describeStatuses(rows)).thenReturn(Map.of(
+                running.id(), ComputeStatus.RUNNING, uncertain.id(), ComputeStatus.RUNNING));
+        Mockito.when(docker.verifyPublication(uncertain)).thenReturn(
+                CompletableFuture.failedFuture(new TimeoutException()));
+        Mockito.when(docker.verifyPublication(running)).thenReturn(
+                CompletableFuture.failedFuture(new PortAllocator.PublicationMismatch()));
+        Mockito.when(store.update(running, missing)).thenReturn(CompletableFuture.completedFuture(missing));
+        Mockito.when(store.get(running.id())).thenReturn(CompletableFuture.completedFuture(java.util.Optional.of(missing)));
+        Mockito.when(docker.verifyPublication(missing)).thenReturn(
+                CompletableFuture.failedFuture(new PortAllocator.PublicationMismatch()));
+        try (var recovering = new InstanceServiceImpl(Clock.systemUTC(), docker, events, store,
+                Mockito.mock(AuthorizationService.class))) {
+            recovering.initialize();
+            Mockito.verify(store).update(running, missing);
+            Mockito.verify(docker).verifyPublication(uncertain);
+            ArgumentCaptor<Consumer<InstanceHealthEvent>> handler = ArgumentCaptor.forClass(Consumer.class);
+            Mockito.verify(events).subscribe(Mockito.eq(InstanceHealthEvent.class), handler.capture());
+            handler.getValue().accept(new InstanceHealthEvent(running.id(), EventAction.HEALTHY));
+            Mockito.verify(docker, Mockito.never()).verifyPublication(missing);
+            Mockito.verify(store, Mockito.times(1)).update(Mockito.any(), Mockito.any());
+            Mockito.verify(docker, Mockito.never()).stop(Mockito.any());
+            Mockito.verify(docker, Mockito.never()).delete(Mockito.any());
+        }
+    }
+
+    @Test
+    void recoveryOfConfirmedBindFailureRestoresStoppedAndPreservesAllocation() {
+        Instance starting = Instance.builder().id("i-1").name("example").accountId("a-1")
+                .containerPort(80).assignedHostPort(51234).state(InstanceState.STARTING).revision(3L).build();
+        Instance stopped = starting.toBuilder().state(InstanceState.STOPPED).build();
+        Mockito.when(store.list()).thenReturn(CompletableFuture.completedFuture(List.of(starting)));
+        Mockito.when(backend.describeStatuses(List.of(starting))).thenReturn(Map.of("i-1", ComputeStatus.STOPPED));
+        Mockito.when(backend.start(starting)).thenReturn(CompletableFuture.failedFuture(new PortAllocator.BindConflict()));
+        Mockito.when(store.update(starting, stopped)).thenReturn(CompletableFuture.completedFuture(stopped));
+        try (service) {
+            service.initialize();
+            Mockito.verify(store).update(starting, stopped);
+            Mockito.verify(backend, Mockito.never()).delete(Mockito.any());
+            Mockito.verify(backend, Mockito.never()).create(Mockito.any());
         }
     }
 

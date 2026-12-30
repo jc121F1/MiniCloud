@@ -68,7 +68,7 @@ public final class AuthorizationAudit {
         return switch (error) {
             case AuthorizationDeniedException ignored -> "ACCESS_DENIED";
             case PolicyValidationException ignored -> "INVALID_INPUT";
-            case jc121f1.services.instance.exceptions.ValidationException ignored -> "INVALID_INPUT";
+            case jc121f1.common.validation.RequestValidationException ignored -> "INVALID_INPUT";
             case jc121f1.services.instance.exceptions.ResourceNotFoundException ignored -> "NOT_FOUND";
             case PolicyNotFoundException ignored -> "NOT_FOUND";
             case PolicyConflictException ignored -> "CONFLICT";

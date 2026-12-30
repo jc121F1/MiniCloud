@@ -52,7 +52,7 @@ public record DockerInventory(Map<String, DockerContainer> owned, Set<String> bl
                 continue;
             }
             owned.put(label, DockerContainer.builder().id(container.getId()).instanceId(label)
-                    .name(prefix + label).status(status).build());
+                    .name(prefix + label).imageId(container.getImageId()).status(status).build());
         }
         owned.keySet().removeAll(blocked);
         return new DockerInventory(owned, blocked);

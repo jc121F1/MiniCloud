@@ -4,6 +4,7 @@ import jc121f1.model.instance.ComputeStatus;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.dao.DockerContainer;
 import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.compute.docker.DockerComputeBackend;
 import jc121f1.services.instance.compute.docker.DockerInventory;
 import jc121f1.services.instance.events.EventBus;
@@ -106,8 +107,13 @@ final class InstanceReconciler implements AutoCloseable {
             }
             return;
         }
-        docker.refreshMapping(id, container);
+        DockerContainer checked = container == null ? null : container.checkedFor(row);
+        docker.refreshMapping(id, checked);
         requireOpen();
+        if (checked != null && checked.getStatus() == ComputeStatus.IMAGE_MISMATCH) {
+            report(new InstanceRepairEvent(id, row.state(), ComputeStatus.IMAGE_MISMATCH, null, Action.QUARANTINE));
+            return;
+        }
         InstanceState intent = row.state();
         Instance reserved;
         InstanceState result;
@@ -115,6 +121,17 @@ final class InstanceReconciler implements AutoCloseable {
         switch (intent) {
             case RUNNING, STARTING -> {
                 if (intent == RUNNING && status == ComputeStatus.RUNNING) {
+                    if (row.containerPort() != null) {
+                        try {
+                            await(() -> docker.verifyPublication(row));
+                        } catch (CompletionException failure) {
+                            if (!(failure.getCause() instanceof PortAllocator.PublicationMismatch)) {
+                                throw failure;
+                            }
+                            transition(row, MISSING);
+                            report(new InstanceRepairEvent(id, intent, status, MISSING, Action.QUARANTINE));
+                        }
+                    }
                     return;
                 }
                 reserved = intent == RUNNING ? transition(row, STARTING) : row;
@@ -125,7 +142,16 @@ final class InstanceReconciler implements AutoCloseable {
                     action = Action.START;
                 }
                 if (status != ComputeStatus.RUNNING) {
-                    await(() -> docker.start(reserved));
+                    try {
+                        await(() -> docker.start(reserved));
+                    } catch (CompletionException failure) {
+                        if (failure.getCause() instanceof PortAllocator.BindConflict) {
+                            transition(reserved, STOPPED);
+                        }
+                        throw failure;
+                    }
+                } else if (reserved.containerPort() != null) {
+                    await(() -> docker.verifyPublication(reserved));
                 }
                 result = RUNNING;
             }
@@ -146,9 +172,18 @@ final class InstanceReconciler implements AutoCloseable {
                 report(new InstanceRepairEvent(id, intent, status, null, Action.DELETE));
                 return;
             }
+            case MISSING -> {
+                // Older controllers also wrote MISSING on failed health checks. A recovered process
+                // needs no Docker command. Only update the same strongly read revision.
+                if (status != ComputeStatus.RUNNING || !docker.canRecoverMissing(row)) {
+                    return;
+                }
+                reserved = row;
+                result = RUNNING;
+            }
             default -> {
                 return;
-            } // MISSING may reflect health, not a request to restart.
+            }
         }
         transition(reserved, result);
         report(new InstanceRepairEvent(id, intent, status, result, action));

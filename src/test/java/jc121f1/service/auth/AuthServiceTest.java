@@ -2,6 +2,7 @@ package jc121f1.service.auth;
 
 import jc121f1.annotations.MiniCloudTest;
 import jc121f1.common.PasswordUtil;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.api.request.CreateUserRequest;
 import jc121f1.model.auth.api.request.DeleteUserRequest;
 import jc121f1.model.auth.api.request.ExchangeServiceCredentialRequest;
@@ -24,7 +25,6 @@ import jc121f1.services.auth.store.SessionStore;
 import jc121f1.services.auth.store.UserStore;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
-import jc121f1.services.instance.exceptions.ValidationException;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -165,7 +165,7 @@ public class AuthServiceTest {
                             Optional.of(Account.builder().accountId(ACCOUNT_ID).status(status).build())));
                     Assertions.assertThatThrownBy(() -> authService.createUser(CALLER,
                             new CreateUserRequest(EMAIL, PASSWORD, ACCOUNT_ID)))
-                            .isInstanceOf(ValidationException.class);
+                            .isInstanceOf(RequestValidationException.class);
                 }
                 Mockito.verifyNoInteractions(userStore);
             }

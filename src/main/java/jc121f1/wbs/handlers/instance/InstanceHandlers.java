@@ -23,9 +23,7 @@ import jc121f1.services.instance.InstanceService;
 import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 
 /** HTTP endpoints owned by the instance service. Business rules remain in InstanceService. */
@@ -48,15 +46,14 @@ public final class InstanceHandlers {
         var caller = AuthContext.require(ctx);
         String contentType = ctx.header("Content-Type");
         if (contentType == null || !"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].strip())) {
-            rejectHttp(ctx, 415);
+            InstanceV1Errors.rejectHttp(ctx, 415);
             return;
         }
         CreateInstanceRequest request;
         try {
             request = ctx.bodyAsClass(CreateInstanceRequest.class);
         } catch (HttpResponseException rejection) {
-            rejectHttp(ctx, rejection.getStatus());
-            return;
+            throw rejection;
         } catch (Exception malformed) {
             // Parser diagnostics may include the request body.
             throw invalidField("request");
@@ -73,11 +70,49 @@ public final class InstanceHandlers {
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceV1.class)))
     public void getV1(@NotNull Context ctx) {
         var caller = AuthContext.require(ctx);
+        ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(pathId(ctx), null))));
+    }
+
+    private static String pathId(Context ctx) {
         String id = ctx.pathParam("instanceId");
         if (!INSTANCE_ID.matcher(id).matches()) {
             throw invalidField("instanceId");
         }
-        ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(id, null))));
+        return id;
+    }
+
+    private static String lifecycleTarget(Context ctx) {
+        if (ctx.queryString() != null || ctx.bodyAsBytes().length != 0) {
+            throw invalidField("request");
+        }
+        return pathId(ctx);
+    }
+
+    @OpenApi(summary = "Start an instance by ID", operationId = "startInstanceV1",
+            path = "/v1/instances/{instanceId}/start", methods = HttpMethod.POST, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "202"))
+    public void startV1(@NotNull Context ctx) {
+        service.startById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(202);
+    }
+
+    @OpenApi(summary = "Stop an instance by ID", operationId = "stopInstanceV1",
+            path = "/v1/instances/{instanceId}/stop", methods = HttpMethod.POST, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "202"))
+    public void stopV1(@NotNull Context ctx) {
+        service.stopById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(202);
+    }
+
+    @OpenApi(summary = "Delete an instance by ID", operationId = "deleteInstanceV1",
+            path = "/v1/instances/{instanceId}", methods = HttpMethod.DELETE, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteV1(@NotNull Context ctx) {
+        service.deleteById(AuthContext.require(ctx), lifecycleTarget(ctx));
+        ctx.status(204);
     }
 
     @OpenApi(summary = "List visible instances in ascending ID order", operationId = "listInstancesV1",
@@ -99,11 +134,7 @@ public final class InstanceHandlers {
         }
         int pageSize = limit == null ? MAX_PAGE_SIZE : Integer.parseInt(limit);
 
-        // Apply the cursor only to the service's authorized view, even when the cursor row is gone.
-        ctx.json(service.list(caller, new ListInstanceRequest()).stream()
-                .filter(instance -> after == null || instance.id().compareTo(after) > 0)
-                .sorted(Comparator.comparing(Instance::id))
-                .limit(pageSize)
+        ctx.json(service.list(caller, new ListInstanceRequest(after, pageSize)).stream()
                 .map(InstanceV1::from)
                 .toList());
     }
@@ -114,10 +145,6 @@ public final class InstanceHandlers {
             throw invalidField(name);
         }
         return values.isEmpty() ? null : values.getFirst();
-    }
-
-    private static void rejectHttp(Context ctx, int status) {
-        ctx.status(status).json(Map.of("statusCode", status, "message", "HTTP request rejected"));
     }
 
     private static RequestValidationException invalidField(String field) {
