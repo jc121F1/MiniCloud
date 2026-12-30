@@ -111,6 +111,25 @@ class SetupTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "Install Docker"):
             setup.install()
 
+    @patch("setup.claim")
+    @patch("setup.getpass.getpass", return_value="synthetic-only")
+    @patch("builtins.input", return_value="owner@example.invalid")
+    @patch("setup.package")
+    @patch("setup.api", return_value=(401, None))
+    @patch("setup.docker", return_value="control")
+    @patch("setup.shutil.which", return_value="docker")
+    def test_approved_images_are_pinned_and_survive_a_plain_rerun(self, *_):
+        self.home.chmod(0o700)
+        first, second = (f"registry.example:5000/{name}@sha256:{'a' * 64}" for name in ("first", "second"))
+        for unpinned in ("registry.example/first:v1", first + ",evil", "-Dx=y"):
+            with self.assertRaisesRegex(SystemExit, "Approve a pinned image"):
+                setup.install([unpinned])
+        with patch.dict(setup.os.environ):
+            for images in ([second], [first, second], []):
+                setup.install(images)
+            self.assertEqual(setup.os.environ["MC_ALLOWED_IMAGES"], f"jc121f1/alpine,{first},{second}")
+        self.assertEqual([first, second], json.loads(self.state.read_text())["images"])
+
     @patch("setup.docker", return_value="")
     @patch("setup.shutil.which", return_value="docker")
     def test_concurrent_setup_and_missing_marker(self, *_):
