@@ -229,6 +229,16 @@ class AuthRequestValidationTest {
     }
 
     @Test
+    void structured_final_account_id_does_not_authenticate_an_earlier_value() throws Exception {
+        startHttp();
+        for (String value : List.of("{}", "[]")) {
+            String body = "{\"accountId\":\"a-test\",\"accountId\":" + value + "}";
+            assertValidationError(post("/users/create", body, null), "structured final accountId");
+        }
+        Mockito.verifyNoInteractions(users, accounts, sessions, authorization);
+    }
+
+    @Test
     void numbers_keep_their_original_text_in_every_text_field() throws Exception {
         startHttp();
         for (String number : List.of("1.50", "1e3", "-0", "12345678901234567.89")) {

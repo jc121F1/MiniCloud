@@ -83,6 +83,7 @@ public final class AuthRequestBody {
                 JsonToken value = parser.nextToken();
                 if (!CREATE_USER_FIELDS.contains(field) || value.isStructStart()) {
                     invalid = true;
+                    values.remove(field); // A final structured accountId must not retain an earlier scalar.
                     parser.skipChildren();
                 } else {
                     values.put(field, value == JsonToken.VALUE_NULL ? null : parser.getText());
