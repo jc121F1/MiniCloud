@@ -30,17 +30,17 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-024](tasks/MC-024-load-balancer-and-dns.md) | backlog | P4 | unassigned | Add load balancing and internal DNS |
 | [MC-025](tasks/MC-025-autoscaling-groups.md) | backlog | P4 | unassigned | Add autoscaling groups |
 | [MC-026](tasks/MC-026-high-availability-control-plane.md) | backlog | P4 | unassigned | Make the control plane highly available |
-| [MC-027](tasks/MC-027-single-host-install.md) | approved | P1 | unassigned | Install MiniCloud on one Docker host |
-| [MC-028](tasks/MC-028-owner-bootstrap.md) | approved | P1 | unassigned | Bootstrap and verify the first account |
+| [MC-027](tasks/MC-027-single-host-install.md) | done | P1 | unassigned | Install MiniCloud on one Docker host |
+| [MC-028](tasks/MC-028-owner-bootstrap.md) | done | P1 | unassigned | Bootstrap and verify the first account |
 | [MC-029](tasks/MC-029-launch-configuration.md) | done | P1 | unassigned | Apply process configuration and resource limits |
 | [MC-030](tasks/MC-030-instance-readiness.md) | done | P1 | unassigned | Report application readiness separately from lifecycle |
 | [MC-031](tasks/MC-031-instance-diagnostics.md) | done | P1 | coordinator / Claude Code | Read bounded logs and startup errors |
 | [MC-032](tasks/MC-032-launch-recovery.md) | done | P1 | coordinator / Claude Code | Verify full launch replay and restart recovery |
 | [MC-033](tasks/MC-033-delegated-operations.md) | done | P1 | coordinator / Claude Code | Verify scoped operator access end to end |
-| [MC-034](tasks/MC-034-scriptable-deployment.md) | approved | P1 | coordinator / Claude Code | Deploy and clean up through a resumable client |
+| [MC-034](tasks/MC-034-scriptable-deployment.md) | done | P1 | coordinator / Claude Code | Deploy and clean up through a resumable client |
 | [MC-035](tasks/MC-035-release-trial.md) | backlog | P1 | unassigned | Run the cold-host Atlas release trial |
 | [MC-036](tasks/MC-036-auth-request-validation.md) | done | P2 | coordinator | Return a clear 400 for a badly formed Auth request |
 
-MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. Jack accepted MC-007 on 2026-12-29. Jack accepted MC-004, MC-005, MC-009 and MC-028 to MC-034 on 2026-12-30. MC-028 and MC-034 stay `approved` until MC-027 is accepted and closed. The MC-005 card tracks the historical Lab receipt. MC-008 through MC-036 are tracked on their respective cards. They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
+MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. Jack accepted MC-007 on 2026-12-29. Jack accepted MC-004, MC-005, MC-009 and MC-027 to MC-034 on 2026-12-30. The MC-005 card tracks the historical Lab receipt. MC-008 through MC-036 are tracked on their respective cards. They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
 
 See the [0.1 engineering plan](release-0.1.md) for the proposed split of existing backlog cards and MC-027 through MC-035.

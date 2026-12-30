@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-028
-status: approved
+status: done
 priority: P1
 owner: unassigned
 assigned_to: unassigned
@@ -9,18 +9,18 @@ ecosystem: unassigned
 approval_record: "2026-12-30 PR 74 records that Jack approved this scope."
 depends_on: [MC-027]
 files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
-integration_commit: ""
+branch: not_required
+base_commit: not_required
+worktree: not_required
+handoff_commit: not_required
+handoff_record: "2026-12-30 Evidence review of work already on main. No files were edited for this closeout except this card."
+integration_commit: not_required
 verification_record: "2026-12-30 PR 74 records the bootstrap, lost-response and conflict runs. 9 installer tests pass."
 acceptance_record: "2026-12-30 Jack accepted this card in chat."
-worktree_cleanup_record: ""
+worktree_cleanup_record: not_required
 blocker: ""
 blocker_owner: ""
-next_action: "Close after Jack accepts MC-027. MC-028 itself is accepted."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
@@ -62,7 +62,5 @@ See the merged pull requests below.
 - **Owner, sign-in and list:** the installer performs all three. Anonymous requests returned 401 in PR 74 and in the MC-034 trial.
 - **Repeat setup:** PR 74 dropped the registration response and reran setup, also after a restart. The owner, account and access to a created member stayed the same. The retained resource was a member, not an instance.
 - **Conflicts:** another email, password or account was refused. `install/test_setup.py` covers a simultaneous run.
-
-The card stays `approved` because MC-027 is not `done`.
 
 Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).

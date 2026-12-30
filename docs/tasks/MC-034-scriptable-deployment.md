@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-034
-status: approved
+status: done
 priority: P1
 owner: coordinator
 assigned_to: coordinator
@@ -17,10 +17,10 @@ handoff_record: "2026-12-30 Handed off in PR 87 with the checks listed below."
 integration_commit: 81f3e4278c0a59bcc3a8be854cb334271babc333
 verification_record: "2026-12-30 The live trial passed 29 of 29 checks, and 15 client and 9 installer offline tests passed. Accepted afterwards."
 acceptance_record: "2026-12-30 Jack accepted this card in chat after PR 87 merged."
-worktree_cleanup_record: ""
+worktree_cleanup_record: "2026-12-30 Direct work in the primary clone, which stays open. The branch is retained."
 blocker: ""
 blocker_owner: ""
-next_action: "Close after MC-027 and MC-028 are done. MC-034 itself is accepted."
+next_action: "Closed."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-29
@@ -81,5 +81,3 @@ Image approvals cannot be withdrawn by command. The install guide says so.
 2026-12-30 Merged in PR 87 at Jack's direction, after an independent agent review. Jack accepted this card in chat. The coordinator then checked each criterion against the evidence above.
 
 Java CI passed on main at `81f3e42` with real Docker and DynamoDB Local ([run](https://github.com/jc121F1/MiniCloud/actions/runs/52811427911)).
-
-The card stays `approved` because MC-028 is not `done`.
