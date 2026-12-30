@@ -1,5 +1,7 @@
 package jc121f1.wbs.handlers.auth;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,8 +10,10 @@ import jc121f1.common.validation.FieldViolation;
 import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.api.request.CreateUserRequest;
 
-import java.util.Iterator;
+import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Reads Auth request bodies without exposing parser diagnostics or rejected values. */
@@ -17,6 +21,7 @@ public final class AuthRequestBody {
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    private static final Set<String> CREATE_USER_FIELDS = Set.of("userEmail", "password", "accountId");
     private static final String ATTRIBUTE_PREFIX = AuthRequestBody.class.getName() + ":";
 
     private AuthRequestBody() {
@@ -47,11 +52,12 @@ public final class AuthRequestBody {
         if (node == null || !node.isObject()) {
             throw invalid();
         }
-        if (type == CreateUserRequest.class) {
-            return type.cast(parseCreateUser(node));
-        }
         try {
-            T request = JSON.treeToValue(node, type);
+            // Bind from the body, not the tree: a tree rewrites numbers such as 1.50 that are read as text.
+            if (type == CreateUserRequest.class) {
+                return type.cast(parseCreateUser(body));
+            }
+            T request = JSON.readValue(body, type);
             if (request == null) {
                 throw invalid();
             }
@@ -67,33 +73,23 @@ public final class AuthRequestBody {
      * after the service has authorized the caller. This keeps a denied caller's 403 ahead of field
      * validation while still returning a safe 400 once an authorized caller reaches the service.
      */
-    private static CreateUserRequest parseCreateUser(JsonNode node) {
-        boolean[] invalid = new boolean[1];
-        Set<String> knownFields = Set.of("userEmail", "password", "accountId");
-        Iterator<String> names = node.fieldNames();
-        while (names.hasNext()) {
-            if (!knownFields.contains(names.next())) {
-                invalid[0] = true;
+    private static CreateUserRequest parseCreateUser(String body) throws IOException {
+        Map<String, String> values = new HashMap<>();
+        boolean invalid = false;
+        try (JsonParser parser = JSON.createParser(body)) {
+            parser.nextToken();
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                String field = parser.currentName();
+                JsonToken value = parser.nextToken();
+                if (!CREATE_USER_FIELDS.contains(field) || value.isStructStart()) {
+                    invalid = true;
+                    parser.skipChildren();
+                } else {
+                    values.put(field, value == JsonToken.VALUE_NULL ? null : parser.getText());
+                }
             }
         }
-
-        String userEmail = scalarText(node.get("userEmail"), invalid);
-        String password = scalarText(node.get("password"), invalid);
-        JsonNode accountNode = node.get("accountId");
-        String accountId = accountNode == null || accountNode.isNull()
-                ? null : scalarText(accountNode, invalid);
-        return new CreateUserRequest(userEmail, password, accountId, invalid[0]);
-    }
-
-    private static String scalarText(JsonNode node, boolean[] invalid) {
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (node.isValueNode()) {
-            return node.asText();
-        }
-        invalid[0] = true;
-        return null;
+        return new CreateUserRequest(values.get("userEmail"), values.get("password"), values.get("accountId"), invalid);
     }
 
     private static RequestValidationException invalid() {

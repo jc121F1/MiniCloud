@@ -228,6 +228,21 @@ class AuthRequestValidationTest {
                 .isEqualTo("Cannot add user to a non-active account");
     }
 
+    @Test
+    void numbers_keep_their_original_text_in_every_text_field() throws Exception {
+        startHttp();
+        for (String number : List.of("1.50", "1e3", "-0", "12345678901234567.89")) {
+            Mockito.when(users.findByEmail(number)).thenReturn(CompletableFuture.completedFuture(null));
+            post("/users/login", "{\"email\":" + number + ",\"password\":\"" + PASSWORD + "\"}", null);
+            Mockito.verify(users).findByEmail(number);
+
+            Mockito.when(accounts.get(number)).thenReturn(CompletableFuture.completedFuture(Optional.empty()));
+            post("/users/create", "{\"userEmail\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD
+                    + "\",\"accountId\":" + number + "}", TOKEN);
+            Mockito.verify(accounts).get(number);
+        }
+    }
+
     private void assertViolations(Runnable call, String... expected) {
         RequestValidationException error = Assertions.catchThrowableOfType(RequestValidationException.class,
                 call::run);
