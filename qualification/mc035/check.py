@@ -74,7 +74,7 @@ def check(folder):
     ordered = all(type(n) is int and n > 0 for n in times) and times == sorted(times)
     require(ordered, "ordered elapsed milliseconds")
     require(ordered and times[-1] < 900_000, "total below 900 seconds")
-    for group, limit in (("infrastructure", times[0]), ("application", times[3])):
+    for group, limit in (("infrastructure", times[0]), ("application", times[2])):
         interval = record["pulls_ms"][group]
         lower = 0 if group == "infrastructure" else times[1]
         require(ordered and type(interval) is list and len(interval) == 2

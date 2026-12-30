@@ -69,7 +69,9 @@ class EvidenceTest(unittest.TestCase):
             check.check(self.folder)
 
     def test_pull_intervals_stay_inside_measured_phases(self):
-        for pair in ([0, 10], [230, 230], [230, 500], [True, 290], [210], "210"):
+        self.record["pulls_ms"]["application"] = [200, 300]
+        self.assertEqual([], self.gaps())
+        for pair in ([199, 290], [210, 301], [310, 390], [230, 230], [230, 500], [True, 290], [210], "210"):
             self.record["pulls_ms"]["application"] = pair
             self.assertIn("application pull interval", self.gaps())
 
