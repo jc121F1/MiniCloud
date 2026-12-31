@@ -19,8 +19,11 @@ class EvidenceTest(unittest.TestCase):
         self.record = check.template()
         self.record.update(revision="b" * 40, platform="linux/amd64", fresh_host=True,
                            manifest_digest="sha256:" + hashlib.sha256(manifest).hexdigest(),
-                           docker_image_id=digest, api_image_digest=digest,
-                           elapsed_ms=dict(zip(check.STAGES, [100, 200, 300, 400, 500, 600, 899999])),
+                           docker_image_id=digest, build=dict(expected="atlas1", http="atlas1", startup="atlas1"),
+                           deploy=dict(ok=True, ready=True, instance=dict(
+                               state="RUNNING", readiness="READY", hostAddress="127.0.0.1",
+                               assignedHostPort=49152, imageDigest=digest)),
+                           elapsed_ms=dict(zip(check.STAGES, [100, 200, 300, 350, 400, 500, 600, 899999])),
                            pulls_ms={"infrastructure": [1, 90], "application": [210, 290]})
         for row in check.ROWS:
             self.record["requirements"][row] = "pass"
@@ -29,6 +32,34 @@ class EvidenceTest(unittest.TestCase):
     def gaps(self):
         (self.folder / "trial.json").write_text(json.dumps(self.record))
         return check.check(self.folder)
+
+    def test_client_readiness_and_platform(self):
+        self.record["platform"] = "linux/arm64"
+        deploy = self.record["deploy"]
+        for value in (None, False, 1):
+            deploy["ready"] = value
+            self.assertEqual(["platform", "ready deployment"], self.gaps())
+        deploy["ready"] = True
+        deploy["instance"]["readiness"] = "UNKNOWN"
+        self.assertIn("ready deployment", self.gaps())
+
+    def test_endpoint_and_build(self):
+        instance = self.record["deploy"]["instance"]
+        for port in (True, 0, 65536, "8080"):
+            instance["assignedHostPort"] = port
+            self.assertEqual(["loopback endpoint"], self.gaps())
+        instance.update(assignedHostPort=8080, hostAddress="0.0.0.0")
+        self.assertEqual(["loopback endpoint"], self.gaps())
+        for value in (None, " ", 42):
+            self.record["build"] = dict.fromkeys(self.record["build"], value)
+            self.assertIn("matching build IDs", self.gaps())
+        self.record["build"] = dict(expected="atlas1", http="atlas1", startup="atlas2")
+        self.assertIn("matching build IDs", self.gaps())
+
+    def test_only_redacted_instance_fields(self):
+        self.record["deploy"]["instance"]["env"] = {}
+        with self.assertRaises(ValueError):
+            self.gaps()
 
     def test_strict_deadline(self):
         self.assertEqual([], self.gaps())
@@ -46,7 +77,7 @@ class EvidenceTest(unittest.TestCase):
             self.assertIn("ordered elapsed milliseconds", self.gaps())
 
     def test_distinct_registry_and_config_digests(self):
-        self.record["api_image_digest"] = self.record["manifest_digest"]
+        self.record["deploy"]["instance"]["imageDigest"] = self.record["manifest_digest"]
         self.assertIn("manifest config, Docker ID and API digest", self.gaps())
         (self.folder / "manifest.json").write_bytes(b"{}")
         self.assertIn("registry manifest digest", self.gaps())

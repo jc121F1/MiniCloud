@@ -23,7 +23,7 @@ class ActionRegistryTest {
     void service_owned_enums_produce_stable_wire_identifiers() {
         Assertions.assertThat(InstanceAction.START.value()).isEqualTo("instance:Start");
         ActionRegistry registry = AuthorizationCatalogModule.actionRegistry();
-        Assertions.assertThat(registry.expand("instance:*")).hasSize(6);
+        Assertions.assertThat(registry.expand("instance:*")).hasSize(7);
         Assertions.assertThat(registry.find(InstanceAction.START.value()))
                 .contains(new ActionDescriptor("instance", "Start", Set.of("instance")));
         Assertions.assertThat(ActionDescriptor.from(InstanceAction.START).supports(

@@ -220,6 +220,16 @@ class AuthServiceLifecycleTest {
         }
 
         @Override
+        public CompletableFuture<User> createWithOwner(Account account, User owner) {
+            if (items.containsKey(account.accountId()) || users.items.containsKey(owner.userId())) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Duplicate key"));
+            }
+            items.put(account.accountId(), account);
+            users.items.put(owner.userId(), owner);
+            return CompletableFuture.completedFuture(owner);
+        }
+
+        @Override
         public CompletableFuture<Account> transferOwnership(Account observed, User proposedOwner, Instant updatedAt) {
             Account current = items.get(observed.accountId());
             if (!current.ownerId().equals(observed.ownerId())) {

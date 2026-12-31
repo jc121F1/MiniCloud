@@ -2,6 +2,8 @@ package jc121f1.services.auth;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jc121f1.common.PasswordUtil;
+import jc121f1.common.validation.FieldViolation;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.AuthenticateRequest;
 import jc121f1.model.auth.api.request.CreateUserRequest;
 import jc121f1.model.auth.api.request.DeleteUserRequest;
@@ -21,6 +23,7 @@ import jc121f1.model.authz.ResourceReference;
 import jc121f1.model.authz.ServiceId;
 import jc121f1.services.auth.authorization.AuthAction;
 import jc121f1.services.auth.authorization.AuthResourceType;
+import jc121f1.services.auth.exceptions.AuthValidationException;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.authz.audit.AuthorizationAudit;
 import jc121f1.services.authz.audit.AuthorizationAuditEvent;
@@ -32,7 +35,6 @@ import jc121f1.services.auth.store.SessionStore;
 import jc121f1.services.auth.store.UserStore;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
-import jc121f1.services.instance.exceptions.ValidationException;
 
 import javax.inject.Inject;
 import java.security.SecureRandom;
@@ -42,6 +44,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAmount;
 import java.util.Base64;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -113,6 +116,7 @@ public class AuthServiceImpl implements AuthService {
 
     private User createUserInternal(CreateUserRequest createUserRequest) {
         requireRequest(createUserRequest);
+        requireValidShape(createUserRequest);
         requireText(createUserRequest.userEmail(), "email");
         requireText(createUserRequest.password(), "password");
         if (createUserRequest.accountId() != null) {
@@ -122,51 +126,28 @@ public class AuthServiceImpl implements AuthService {
         String email = createUserRequest.userEmail();
         String passwordHash = PasswordUtil.hash(createUserRequest.password().toCharArray());
 
-        Account account;
-        boolean accountCreated = false;
-        String accountId;
-        if (createUserRequest.accountId() == null) {
-            account = createAccount(userId, email);
-            accountId = account.accountId();
-            accountCreated = true;
+        String accountId = createUserRequest.accountId();
+        boolean newAccount = accountId == null;
+        if (newAccount) {
+            accountId = "a-" + UUID.randomUUID();
         } else {
-            Optional<Account> maybeAccount = accountStore.get(createUserRequest.accountId()).join();
-            if (maybeAccount.isPresent()) {
-                account = maybeAccount.get();
-                accountId = account.accountId();
-                if (maybeAccount.get().status() != Account.AccountStatus.ACTIVE) {
-                    throw new ValidationException("Cannot add user to a non-active account");
-                }
-            } else {
-                throw new ResourceNotFoundException("Account not found");
+            Account account = accountStore.get(accountId).join()
+                    .orElseThrow(() -> new ResourceNotFoundException("Account not found"));
+            if (account.status() != Account.AccountStatus.ACTIVE) {
+                throw new AuthValidationException("Cannot add user to a non-active account");
             }
         }
 
-        try {
-            return userStore.create(User.builder()
-                    .userId(userId)
-                    .email(email)
-                    .passwordHash(passwordHash)
-                    .accountId(accountId)
-                    .createdAt(clock.instant())
-                    .build()
-            ).join();
-        } catch (RuntimeException e) {
-            if (accountCreated) {
-                rollbackAccount(account, e);
-            }
-            throw e;
+        Instant now = clock.instant();
+        User user = User.builder().userId(userId).email(email).passwordHash(passwordHash)
+                .accountId(accountId).createdAt(now).build();
+        if (!newAccount) {
+            return userStore.create(user).join();
         }
-    }
-
-    private void rollbackAccount(Account account, Exception cause) {
-        try {
-            accountStore.delete(account).join();
-        } catch (RuntimeException rollbackFailure) {
-            // Both the original failure and the rollback failure matter here —
-            // suppressing one would hide a real problem (an orphaned account).
-            cause.addSuppressed(rollbackFailure);
-        }
+        Account account = Account.builder().accountId(accountId).name(email)
+                .status(Account.AccountStatus.ACTIVE).ownerId(userId)
+                .createdAt(now).updatedAt(now).build();
+        return accountStore.createWithOwner(account, user).join();
     }
 
     @Override
@@ -411,37 +392,24 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private static <T> T requireRequest(T request, java.util.function.Consumer<T> shapeValidator) {
-        try {
-            return jc121f1.common.validation.RequestValidator.validate(request, shapeValidator);
-        } catch (jc121f1.common.validation.RequestValidationException error) {
-            throw new ValidationException(error.getMessage(), error.violations());
-        }
+        return jc121f1.common.validation.RequestValidator.validate(request, shapeValidator);
     }
 
     private static void requireRequestReference(Object request) {
         if (request == null) {
-            throw new ValidationException("Request validation failed",
-                    java.util.List.of(new jc121f1.common.validation.FieldViolation("request", "required")));
+            throw new RequestValidationException(List.of(new FieldViolation("request", "required")));
         }
     }
 
     private static void requireText(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new ValidationException(field + " is required",
-                    java.util.List.of(new jc121f1.common.validation.FieldViolation(field, "required")));
+            throw new RequestValidationException(List.of(new FieldViolation(field, "required")));
         }
     }
 
-    private Account createAccount(String userId, String email) {
-        Instant now = clock.instant();
-        return accountStore.create(Account.builder()
-                .accountId("a-" + UUID.randomUUID())
-                .name(email)
-                .status(Account.AccountStatus.ACTIVE)
-                .ownerId(userId)
-                .createdAt(now)
-                .updatedAt(now)
-                .build()
-        ).join();
+    private static void requireValidShape(CreateUserRequest request) {
+        if (request.invalidShape()) {
+            throw new RequestValidationException(List.of(new FieldViolation("request", "invalid_format")));
+        }
     }
 }

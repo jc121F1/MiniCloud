@@ -75,6 +75,16 @@ public final class DynamoDbAccountStore extends DynamoDbStore<Account> implement
     }
 
     @Override
+    public CompletableFuture<User> createWithOwner(Account account, User owner) {
+        if (!account.accountId().equals(owner.accountId()) || !account.ownerId().equals(owner.userId())) {
+            throw new IllegalArgumentException("Initial owner and account must reference each other");
+        }
+        var items = new ArrayList<>(createItems(account));
+        items.addAll(users.ownerCreateItems(owner));
+        return transact(items).thenApply(ignored -> owner);
+    }
+
+    @Override
     public CompletableFuture<Account> transferOwnership(Account observed, User proposedOwner, Instant updatedAt) {
         if (!observed.accountId().equals(proposedOwner.accountId())) {
             throw new IllegalArgumentException("Proposed owner must belong to account");

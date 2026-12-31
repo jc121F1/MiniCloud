@@ -12,6 +12,7 @@ import io.javalin.openapi.OpenApiResponse;
 import jc121f1.common.validation.FieldViolation;
 import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.AuthContext;
+import jc121f1.model.instance.InstanceDiagnostics;
 import jc121f1.model.instance.api.request.CreateInstanceRequest;
 import jc121f1.model.instance.api.request.DeleteInstanceRequest;
 import jc121f1.model.instance.api.request.GetInstanceRequest;
@@ -23,6 +24,8 @@ import jc121f1.services.instance.InstanceService;
 import org.jetbrains.annotations.NotNull;
 
 import javax.inject.Inject;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -30,6 +33,7 @@ import java.util.regex.Pattern;
 public final class InstanceHandlers {
     private static final Pattern INSTANCE_ID = Pattern.compile("i-[A-Za-z0-9_-]+");
     private static final int MAX_PAGE_SIZE = 100;
+    private static final int DEFAULT_LOG_TAIL = 100;
     private final InstanceService service;
 
     @Inject
@@ -71,6 +75,38 @@ public final class InstanceHandlers {
     public void getV1(@NotNull Context ctx) {
         var caller = AuthContext.require(ctx);
         ctx.json(InstanceV1.from(service.get(caller, new GetInstanceRequest(pathId(ctx), null))));
+    }
+
+    @OpenApi(summary = "Read process outcome and recent output", operationId = "diagnoseInstanceV1",
+            path = "/v1/instances/{instanceId}/diagnostics", methods = HttpMethod.GET, tags = {"Instance"},
+            pathParams = @OpenApiParam(name = "instanceId", required = true),
+            queryParams = {
+                @OpenApiParam(name = "tail", type = Integer.class,
+                        description = "Newest records to return, 1 to 1000 (default 100)"),
+                @OpenApiParam(name = "since", description = "RFC 3339 UTC time, inclusive")
+            },
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = InstanceDiagnostics.class)))
+    public void diagnoseV1(@NotNull Context ctx) {
+        var caller = AuthContext.require(ctx);
+        String id = pathId(ctx);
+        String tail = singleQueryParam(ctx, "tail");
+        if (tail != null && !tail.matches("[1-9][0-9]{0,2}|1000")) {
+            throw invalidField("tail");
+        }
+        Instant since = null;
+        String requestedSince = singleQueryParam(ctx, "since");
+        if (requestedSince != null) {
+            try {
+                since = Instant.parse(requestedSince);
+            } catch (DateTimeParseException malformed) {
+                throw invalidField("since");
+            }
+            if (since.getEpochSecond() < 0 || since.getEpochSecond() > Integer.MAX_VALUE) {
+                throw invalidField("since");
+            }
+        }
+        ctx.header("Cache-Control", "no-store").json(service.diagnose(caller, id,
+                tail == null ? DEFAULT_LOG_TAIL : Integer.parseInt(tail), since));
     }
 
     private static String pathId(Context ctx) {

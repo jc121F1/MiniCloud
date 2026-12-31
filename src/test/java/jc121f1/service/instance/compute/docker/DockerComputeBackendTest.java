@@ -1,6 +1,7 @@
 package jc121f1.service.instance.compute.docker;
 
 import com.github.dockerjava.api.DockerClient;
+import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.CreateContainerCmd;
 import com.github.dockerjava.api.command.InfoCmd;
 import com.github.dockerjava.api.exception.InternalServerErrorException;
@@ -16,6 +17,7 @@ import com.github.dockerjava.api.command.InspectImageResponse;
 import com.github.dockerjava.api.command.PullImageCmd;
 import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.command.ListContainersCmd;
+import com.github.dockerjava.api.command.LogContainerCmd;
 import com.github.dockerjava.api.command.HealthState;
 import com.github.dockerjava.api.command.InspectContainerCmd;
 import com.github.dockerjava.api.command.InspectContainerResponse;
@@ -25,7 +27,9 @@ import com.github.dockerjava.api.command.StopContainerCmd;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Event;
+import com.github.dockerjava.api.model.Frame;
 import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.StreamType;
 import jc121f1.annotations.MiniCloudTest;
 import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Session;
@@ -36,6 +40,8 @@ import jc121f1.services.instance.compute.PortAllocator;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.store.InstanceStore;
 import jc121f1.model.instance.ComputeStatus;
+import jc121f1.model.instance.InstanceDiagnostics;
+import jc121f1.model.instance.InstanceDiagnostics.Outcome;
 import jc121f1.model.instance.InstanceState;
 import jc121f1.model.instance.ReadinessReason;
 import jc121f1.model.instance.dao.Instance;
@@ -59,6 +65,8 @@ import org.mockito.Mockito;
 
 import java.util.List;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -176,6 +184,117 @@ public class DockerComputeBackendTest {
             Mockito.verify(dockerClient, Mockito.never()).startContainerCmd(Mockito.anyString());
             Mockito.verify(eventListener, Mockito.never()).waitFor(CONTAINER_ID, EventAction.START);
         }
+    }
+
+    @Test
+    void diagnosticsKeepTheNewestRecordsWithinBothLimits() {
+        existingContainer("exited");
+        exited(17L, "2026-12-30T10:00:00Z");
+        LogContainerCmd command = logs(frame(StreamType.STDOUT, "2026-12-30T10:00:01.100000000Z old\n"),
+                frame(StreamType.STDERR, "2026-12-30T10:00:01.200000000Z two words\n"),
+                frame(StreamType.STDOUT, "2026-12-30T10:00:01.300000000Z \n"));
+        var row = Instance.builder().id(INSTANCE_ID).build();
+        var backend = newBackend();
+
+        InstanceDiagnostics result = backend.readDiagnostics(row, 2, null);
+        Assertions.assertThat(result.outcome()).isEqualTo(Outcome.EXITED);
+        Assertions.assertThat(result.exitCode()).isEqualTo(17);
+        Assertions.assertThat(result.logsAvailable()).isTrue();
+        Assertions.assertThat(result.truncated()).isTrue();
+        Assertions.assertThat(result.entries()).containsExactly(
+                new InstanceDiagnostics.LogEntry("2026-12-30T10:00:01.200000000Z", "stderr", "two words"),
+                new InstanceDiagnostics.LogEntry("2026-12-30T10:00:01.300000000Z", "stdout", ""));
+        Mockito.verify(command).withTail(3);
+        Mockito.verify(command, Mockito.never()).withSince(Mockito.anyInt());
+
+        // Docker filters by whole seconds. The remainder must not return older records.
+        InstanceDiagnostics recent = backend.readDiagnostics(row, 2, Instant.parse("2026-12-30T10:00:01.200Z"));
+        Assertions.assertThat(recent.entries()).hasSize(2);
+        Assertions.assertThat(recent.truncated()).isFalse();
+        Mockito.verify(command).withSince((int) Instant.parse("2026-12-30T10:00:01Z").getEpochSecond());
+
+        String large = "2026-12-30T10:00:01Z " + "x".repeat(16_000);
+        logs(java.util.stream.IntStream.range(0, 40).mapToObj(i -> frame(StreamType.STDOUT, large))
+                .toArray(Frame[]::new));
+        InstanceDiagnostics bounded = backend.readDiagnostics(row, 1000, null);
+        Assertions.assertThat(bounded.truncated()).isTrue();
+        Assertions.assertThat(bounded.entries()).hasSize(256 * 1024 / large.length());
+    }
+
+    @Test
+    void diagnosticsDistinguishProcessOutcomes() {
+        existingContainer("exited");
+        var row = Instance.builder().id(INSTANCE_ID).build();
+        var backend = newBackend();
+        logs();
+        exited(127L, "0001-01-01T00:00:00Z");
+        Assertions.assertThat(backend.readDiagnostics(row, 1, null).outcome()).isEqualTo(Outcome.START_FAILED);
+        exited(0L, "0001-01-01T00:00:00Z");
+        InstanceDiagnostics unstarted = backend.readDiagnostics(row, 1, null);
+        Assertions.assertThat(unstarted.outcome()).isEqualTo(Outcome.NOT_STARTED);
+        Assertions.assertThat(unstarted.exitCode()).isNull();
+        exited(137L, "2026-12-30T10:00:00Z");
+        Mockito.doReturn(true).when(inspectContainerState).getOOMKilled();
+        Assertions.assertThat(backend.readDiagnostics(row, 1, null).outcome()).isEqualTo(Outcome.OUT_OF_MEMORY);
+        Mockito.doReturn(true).when(inspectContainerState).getRunning();
+        InstanceDiagnostics running = backend.readDiagnostics(row, 1, null);
+        Assertions.assertThat(running.outcome()).isEqualTo(Outcome.RUNNING);
+        Assertions.assertThat(running.exitCode()).isNull();
+        Assertions.assertThat(running.logsAvailable()).isTrue();
+        Assertions.assertThat(running.entries()).isEmpty();
+        Mockito.when(inspectContainerCmd.exec()).thenThrow(new NotFoundException("synthetic-detail"));
+        Assertions.assertThat(backend.readDiagnostics(row, 1, null).outcome()).isEqualTo(Outcome.NO_CONTAINER);
+        Assertions.assertThat(backend.readDiagnostics(Instance.builder().id("i-other").build(), 1, null).outcome())
+                .isEqualTo(Outcome.NO_CONTAINER);
+    }
+
+    @Test
+    void diagnosticsWithholdForeignBuildsAndDockerErrors() {
+        existingContainer("exited");
+        exited(1L, "2026-12-30T10:00:00Z");
+        var backend = newBackend();
+        LogContainerCmd command = logs();
+        Mockito.doThrow(new InternalServerErrorException("synthetic-detail")).when(command).exec(Mockito.any());
+        InstanceDiagnostics unreadable = backend.readDiagnostics(Instance.builder().id(INSTANCE_ID).build(), 1, null);
+        Assertions.assertThat(unreadable.logsAvailable()).isFalse();
+        Assertions.assertThat(unreadable.exitCode()).isEqualTo(1);
+        Assertions.assertThat(unreadable.toString()).doesNotContain("synthetic-detail");
+
+        Mockito.clearInvocations(dockerClient);
+        InstanceDiagnostics mismatched = backend.readDiagnostics(Instance.builder().id(INSTANCE_ID)
+                .imageDigest("sha256:" + "a".repeat(64)).build(), 1, null);
+        Assertions.assertThat(mismatched.outcome()).isEqualTo(Outcome.IMAGE_MISMATCH);
+        Assertions.assertThat(mismatched.exitCode()).isNull();
+        Mockito.verify(dockerClient, Mockito.never()).logContainerCmd(Mockito.anyString());
+    }
+
+    private void existingContainer(String state) {
+        Container container = createDockerContainer(INSTANCE_ID, CONTAINER_ID, state);
+        Mockito.when(listContainersCmd.exec()).thenReturn(List.of(container));
+    }
+
+    private void exited(long code, String startedAt) {
+        Mockito.lenient().doReturn(code).when(inspectContainerState).getExitCodeLong();
+        Mockito.lenient().doReturn(startedAt).when(inspectContainerState).getStartedAt();
+    }
+
+    private LogContainerCmd logs(Frame... frames) {
+        LogContainerCmd command = Mockito.mock(LogContainerCmd.class, Mockito.withSettings().strictness(
+                org.mockito.quality.Strictness.LENIENT).defaultAnswer(Mockito.RETURNS_SELF));
+        Mockito.doReturn(command).when(dockerClient).logContainerCmd(CONTAINER_ID);
+        Mockito.doAnswer(call -> {
+            ResultCallback<Frame> callback = call.getArgument(0);
+            for (Frame frame : frames) {
+                callback.onNext(frame);
+            }
+            callback.onComplete();
+            return callback;
+        }).when(command).exec(Mockito.any());
+        return command;
+    }
+
+    private static Frame frame(StreamType stream, String record) {
+        return new Frame(stream, record.getBytes(StandardCharsets.UTF_8));
     }
 
     private void network(Ports ports) {

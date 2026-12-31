@@ -68,6 +68,10 @@ public final class DynamoDbUserStore extends DynamoDbStore<User> implements User
         return super.get(id, true);
     }
 
+    List<TransactWriteItem> ownerCreateItems(User owner) {
+        return createItems(owner);
+    }
+
     TransactWriteItem sameAccountCheck(User user) {
         return checkItem(user, Expression.builder().expression("attribute_exists(#id) AND #account = :account")
                 .expressionNames(Map.of("#id", "userId", "#account", "accountId"))

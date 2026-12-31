@@ -2,6 +2,7 @@ package jc121f1.service.auth;
 
 import jc121f1.annotations.MiniCloudTest;
 import jc121f1.common.PasswordUtil;
+import jc121f1.common.validation.RequestValidationException;
 import jc121f1.model.auth.api.request.CreateUserRequest;
 import jc121f1.model.auth.api.request.DeleteUserRequest;
 import jc121f1.model.auth.api.request.ExchangeServiceCredentialRequest;
@@ -23,7 +24,6 @@ import jc121f1.services.auth.store.CredentialStore;
 import jc121f1.services.auth.store.SessionStore;
 import jc121f1.services.auth.store.UserStore;
 import jc121f1.services.instance.exceptions.UnauthorizedException;
-import jc121f1.services.instance.exceptions.ValidationException;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -120,7 +120,7 @@ class AuthServiceBoundaryTest {
     @ParameterizedTest
     @MethodSource("invalidRequests")
     void rejects_invalid_input_before_accessing_stores(Consumer<AuthService> request) {
-        Assertions.assertThatThrownBy(() -> request.accept(service)).isInstanceOf(ValidationException.class);
+        Assertions.assertThatThrownBy(() -> request.accept(service)).isInstanceOf(RequestValidationException.class);
         Mockito.verifyNoInteractions(users, accounts, credentials, sessions, random);
     }
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 ROWS = tuple(f"C01-{i:02}" for i in range(1, 12))
-STAGES = ("installed", "signed_in", "launched", "http_verified", "log_verified",
+STAGES = ("installed", "signed_in", "launched", "ready", "http_verified", "log_verified",
           "deleted", "port_released")
 DIGEST = r"sha256:[0-9a-f]{64}"
 
@@ -14,7 +14,11 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 def template():
     return {
         "revision": None, "platform": None, "fresh_host": None,
-        "manifest_digest": None, "docker_image_id": None, "api_image_digest": None,
+        "manifest_digest": None, "docker_image_id": None,
+        "deploy": {"ok": None, "ready": None, "instance": {
+            "state": None, "readiness": None, "hostAddress": None,
+            "assignedHostPort": None, "imageDigest": None}},
+        "build": {"expected": None, "http": None, "startup": None},
         "elapsed_ms": dict.fromkeys(STAGES),
         "pulls_ms": {"application": None, "infrastructure": None},
         "requirements": {row: "open" for row in ROWS},
@@ -40,10 +44,15 @@ def check(folder):
     example = template()
     if record.keys() != example.keys():
         raise ValueError("invalid trial keys")
-    for key in ("elapsed_ms", "pulls_ms", "requirements"):
+    for key in ("elapsed_ms", "pulls_ms", "requirements", "deploy", "build"):
         section = record[key]
         if type(section) is not dict or section.keys() != example[key].keys():
             raise ValueError("invalid section")
+
+    deploy = record["deploy"]
+    instance = deploy["instance"]
+    if type(instance) is not dict or instance.keys() != example["deploy"]["instance"].keys():
+        raise ValueError("invalid instance")
 
     gaps = []
 
@@ -52,10 +61,19 @@ def check(folder):
             gaps.append(label)
 
     require(isinstance(record["revision"], str) and re.fullmatch("[0-9a-f]{40}", record["revision"]), "revision")
-    require(re.fullmatch(r"linux/[a-z0-9_]+(?:/v[0-9]+)?", str(record["platform"])), "platform")
+    require(record["platform"] == "linux/amd64", "platform")
     require(record["fresh_host"] is True, "fresh host declaration")
     inventory = folder / "before.txt"
     require(inventory.is_file() and not inventory.read_bytes().strip(), "empty image inventory")
+
+    require(deploy["ok"] is True and deploy["ready"] is True and instance["state"] == "RUNNING"
+            and instance["readiness"] == "READY", "ready deployment")
+    port = instance["assignedHostPort"]
+    require(instance["hostAddress"] == "127.0.0.1" and type(port) is int and 1 <= port <= 65535,
+            "loopback endpoint")
+    build = record["build"]
+    require(isinstance(build["expected"], str) and build["expected"].strip()
+            and build["expected"] == build["http"] == build["startup"], "matching build IDs")
 
     manifest = folder / "manifest.json"
     if manifest.is_file():
@@ -66,7 +84,7 @@ def check(folder):
         image = config.get("digest") if type(config) is dict else None
         require(parsed.get("schemaVersion") == 2 and isinstance(parsed.get("layers"), list)
                 and re.fullmatch(DIGEST, str(image)) and image == record["docker_image_id"]
-                and image == record["api_image_digest"], "manifest config, Docker ID and API digest")
+                and image == instance["imageDigest"], "manifest config, Docker ID and API digest")
     else:
         gaps.append("platform manifest")
 

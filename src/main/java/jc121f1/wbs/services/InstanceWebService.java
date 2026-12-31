@@ -58,6 +58,7 @@ public class InstanceWebService extends WebService {
                     get(handlers::listV1);
                     post(InstanceV1Errors.withHttpErrors(handlers::createV1));
                     get("{instanceId}", handlers::getV1);
+                    get("{instanceId}/diagnostics", handlers::diagnoseV1);
                     post("{instanceId}/start", InstanceV1Errors.withHttpErrors(handlers::startV1));
                     post("{instanceId}/stop", InstanceV1Errors.withHttpErrors(handlers::stopV1));
                     delete("{instanceId}", InstanceV1Errors.withHttpErrors(handlers::deleteV1));

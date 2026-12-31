@@ -2,7 +2,7 @@
 
 Use this offline checker to spot gaps before a human reviews a trial. It reads files only. It cannot authenticate an observation, inspect the host, assess redaction or decide release acceptance. It checks reported timing and image identity, plus the presence of eleven human-reviewed receipts.
 
-The [release card](../../docs/tasks/MC-035-release-trial.md) requires MC-032, MC-033 and MC-034 to be done before the actual trial. Use the [release plan](../../docs/release-0.1.md) and [customer requirements](../../docs/MiniCloud-customer-requirements-0.1-0.3.md) for the full gate. Leave unavailable steps open. Never substitute direct container or database operations for a missing customer command.
+MC-032 through MC-034 are done. The [release card](../../docs/tasks/MC-035-release-trial.md) awaits human scope approval. Use the [release plan](../../docs/release-0.1.md) and [customer requirements](../../docs/MiniCloud-customer-requirements-0.1-0.3.md) for the full gate. Leave unavailable steps open. Never substitute direct container or database operations for a missing customer command.
 
 ## Prepare the evidence directory
 
@@ -18,18 +18,40 @@ python3 -B check.py --check "$trial"
 
 The template intentionally returns `open` (exit 1). Exit 2 means invalid input or usage. Exit 0 means `ready_for_review` only. Fill in the template without adding keys. Save a nonempty redacted text receipt per row, named e.g. `C01-01.txt`. Record the exact redacted command, expected and observed result, exit code, relevant request IDs, timing, anomalies, manual interventions and any compatibility or schema changes. Set that row to `pass` only after examining all its evidence. Other values, including failed or skipped, remain open.
 
-## Timed attempt
+## Timed attempt after scope approval
 
-1. Reserve an isolated disposable Linux Docker host. Record the 40-character source commit in `revision`, the actual platform such as `linux/amd64` in `platform`, and OS, architecture, resources, Docker version, network conditions and installation artifact identity in C01-01. Use a newly provisioned host without cached layers, preloaded installation files or a pre-existing store. Check successful execution of `docker image ls --all --quiet --no-trunc` and save its exact stdout as `before.txt`. An empty file alone cannot prove freshness. Set `fresh_host` to true only after independent verification. Never purge a shared host.
-2. Start one external monotonic stopwatch immediately before the first installation download. Record positive cumulative integer milliseconds from this origin in `elapsed_ms`. Keep it running through retries and cleanup. Record start and finish offsets as `[start_ms, end_ms]` for infrastructure downloads within installation and the application pull after sign-in through create acknowledgment in `pulls_ms`. Include individual pull durations and observation method in the receipts if there are multiple downloads. Observe transfer boundaries independently. Leave an interval null if only a create duration or completion event is available.
-3. Follow the accepted MC-027 installer without a host JDK or manual database setup. Mark `installed` at confirmed availability. Claim the first owner through MC-028, sign in and mark `signed_in`. Use synthetic identities. For routine operations use only the documented customer workflow and deadlines from MC-034.
-4. Launch the approved, platform-pinned Atlas HTTP fixture with a build ID, meaningful health probe and startup marker, using an automatic loopback port. Record `launched` when create is acknowledged. Save the exact raw platform manifest bytes as `manifest.json`, without pretty printing. Set `manifest_digest` to the requested registry digest and `docker_image_id` to the independently observed local image ID. Set `api_image_digest` from v1 describe. All are `sha256:` plus 64 lowercase hex digits. Confirm the requested repository and digest in the pulled image's RepoDigests and the same image ID on the container. The checker compares the raw bytes to the registry digest and the manifest config digest to both observed IDs. Verify platform and repository manually.
-5. Wait for application readiness, confirm the reported address is 127.0.0.1 and the port belongs to this instance. Read the endpoint over HTTP and compare its build ID with the expected build before marking `http_verified`. Retrieve the matching startup marker through MiniCloud and mark `log_verified`. A running process alone cannot establish readiness.
-6. Delete by returned ID. Confirm disappearance and mark `deleted`. Independently confirm the endpoint is gone, the port can be rebound on loopback and no managed container remains. Mark `port_released` and stop the clock. Require strictly less than 900000 ms including all pulls. Preserve failures in the original attempt. Use a fresh host for a new timed run.
+1. Verify a fresh, isolated Linux x86-64 host meets the [installer prerequisites](../../install/README.md). Record OS, resources, network, Docker version and artifact identity in C01-01, plus `platform` = `linux/amd64`. Confirm no layers, checkout, cached jar or metadata. Save successful `docker image ls --all --quiet --no-trunc` stdout as empty `before.txt`. Set `fresh_host` only after independent verification. Never purge a shared host.
+2. On the evidence workstation preselect a public, stateless Atlas image with a meaningful HEALTHCHECK, HTTP build ID and startup log containing that ID. Record `build.expected`, path and container port. Save exact raw amd64 platform manifest bytes as `manifest.json`. Use its registry digest as `manifest_digest` and repository@sha256:digest as ATLAS_IMAGE. Verify platform and repository manually.
+3. Start one monotonic clock before the first installation download. Fetch the trusted source and record its full commit as `revision`. From its root run the commands below individually. Use a clean shell, the approved ATLAS_IMAGE and a synthetic owner email in MINICLOUD_EMAIL. Enter that email at setup and use password prompts. Keep state (including replay token) and raw output private outside evidence.
+
+```sh
+umask 077
+work=$(mktemp -d)
+unset MINICLOUD_PASSWORD MINICLOUD_CREDENTIAL_ID MINICLOUD_CREDENTIAL_SECRET MINICLOUD_API_URL MINICLOUD_AUTH_URL
+export MINICLOUD_EMAIL
+python3 install/setup.py --allow-image "${ATLAS_IMAGE:?}"
+cp client/example.json "$work/atlas.json"
+# Edit image to the same pin, set fixture port and limits, omit hostPort and clientToken.
+python3 client/minicloud.py deploy "$work/atlas.json" --state "$work/atlas.state"
+python3 client/minicloud.py status --state "$work/atlas.state"
+# Verify the loopback endpoint before using these values. Set ATLAS_PATH including leading slash.
+curl --noproxy '*' --max-time 5 -fsS "http://127.0.0.1:${PORT:?}${ATLAS_PATH:?}"
+python3 client/minicloud.py logs --state "$work/atlas.state" --tail 50
+python3 client/minicloud.py delete --state "$work/atlas.state"
+```
+
+Record cumulative positive integer `elapsed_ms` through retries and cleanup. Preserve any failed step. Use a fresh host for another timed attempt.
+
+- Mark `installed` at the Owner email prompt and `signed_in` after setup verifies the owner and protected list.
+- Mark `launched` at independently observed create acknowledgment. The [client](../../client/README.md) writes the ID then polls. A state write gives only an upper bound. Leave the field open without acknowledgment timing. Record `pulls_ms` as [start, end] offsets for infrastructure during installation and application between sign-in and acknowledgment. Record individual transfers and method in receipts. Leave null without independent transfer boundaries.
+- Mark `ready` at deploy success without `--accept-running`. Copy only the template's `deploy` fields from its JSON. Verify status agrees on ID, readiness and endpoint. Check the requested RepoDigests entry, container image and local `docker_image_id`. The checker matches the manifest config digest to that ID and `deploy.instance.imageDigest`.
+- Require 127.0.0.1 and set PORT from `instance.assignedHostPort`. Confirm HTTP 200 and matching `build.http` for `http_verified`. For `log_verified`, extract `build.startup` from the matching `diagnostics.entries[].message` for this ID.
+- Mark `deleted` after confirmed deletion by recorded ID. Verify the endpoint is gone, no managed container remains for it and loopback rebind succeeds. Stop at `port_released`, strictly below 900000 ms including pulls. Repeat delete separately to verify safe cleanup.
+
 
 ## Separate fault trials and eleven receipts
 
-Keep fault injection and independent host inspection outside customer operations. Use the same candidate revision for the additional runs. Record them separately from the timed path in the relevant receipts.
+Keep fault injection and independent host inspection outside customer operations. Use the same candidate revision for the additional runs. After dropping the successful create response, restart the controller and repeat the identical deploy with the same account, API URL and pending state. Verify one ID, original endpoint, HTTP build, logs and cleanup. Use fresh state per failure case. Record client exits, diagnostics and recovery separately. The automated client trial injects faults and changes state, so exclude it from timed runs.
 
 | Receipt | What the reviewer needs to see |
 | --- | --- |
@@ -47,8 +69,6 @@ Keep fault injection and independent host inspection outside customer operations
 
 Run `python3 -B check.py --check "$trial"` again. Review all receipts manually even when the file checks pass.
 
-## Historical measurements and limits
+## Prior evidence
 
-[PR #80](https://github.com/jc121F1/MiniCloud/pull/80) exercised an uncached Linux amd64 BusyBox pull on a prepared host. The registry pin was `docker.io/library/busybox@sha256:aa0fa572d0630601cc88d8f42cd617c4703cef2448bef4a1dbfdcd7c64c39e8a`. The Docker image ID was `sha256:6829467b9c16a1c6e24da47133fdfd63f0a297a39d39e3d642c3454b2d03ceb2`. Create including pull took 2.803 seconds. The packaged trial took 23.141 seconds. It verified HTTP build identity, stop, start and port release. Pull-only time and a cold install remain unmeasured.
-
-[PR #82](https://github.com/jc121F1/MiniCloud/pull/82) discarded the successful response body, restarted the controller and recovered one cached Alpine container and endpoint across four concurrent replays. It distinguished image failures, port conflict and immediate exit. Tag movement during recovery, installation and customer log access remain outside that run. Keep these historical runs separate from new evidence.
+[#80](https://github.com/jc121F1/MiniCloud/pull/80) measured 2.803 s for create including a BusyBox pull on a prepared host. [#82](https://github.com/jc121F1/MiniCloud/pull/82) recovered one cached Alpine instance across four replays. [#86](https://github.com/jc121F1/MiniCloud/pull/86) added diagnostics and [#87](https://github.com/jc121F1/MiniCloud/pull/87) exercised the client. [#88](https://github.com/jc121F1/MiniCloud/pull/88) records the 29/29 live checks. Cold installation and independent pull timing remain open.
