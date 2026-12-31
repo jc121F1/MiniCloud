@@ -1,0 +1,154 @@
+name: Isolated MC037 XFS qualification
+on:
+  push:
+    branches: [codex/mc037-isolated]
+permissions: {}
+jobs:
+  storage:
+    if: github.repository == 'jc121F1/MiniCloud' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - name: Check project quotas in a disposable KVM guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          cd "$RUNNER_TEMP"
+          mkdir mc037
+          cd mc037
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils genisoimage >/dev/null
+          curl --retry 2 -fLsS https://cloud-images.ubuntu.com/noble/20261215/noble-server-cloudimg-amd64.img -o fresh.img
+          echo '8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757  fresh.img' | sha256sum -c -
+          qemu-img resize -f qcow2 fresh.img 36G
+          cat >user-data <<'END_GUEST'
+          #!/bin/bash
+          set -euo pipefail
+          exec 3>/dev/ttyS1
+          trap 'echo "GUEST_EXIT=$? line=$LINENO" >&3; sync; poweroff' EXIT
+          test "$(systemd-detect-virt)" = kvm
+          echo 'fresh KVM guest' >&3
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=2 update -qq
+          apt-get -o Acquire::Retries=2 install -y -qq xfsprogs git curl
+          # Only the guest's extra blank virtual disk with the test serial.
+          disk=/dev/disk/by-id/virtio-mc037scratch
+          test -b "$disk"
+          test "$(blockdev --getsize64 "$disk")" = 17179869184
+          test -z "$(wipefs -n --noheadings "$disk")"
+          mkfs.xfs "$disk"
+          mkdir -p /var/lib/docker /etc/docker
+          mount -o prjquota "$disk" /var/lib/docker
+          findmnt -no SOURCE,FSTYPE,OPTIONS /var/lib/docker >&3
+          xfs_quota -x -c state /var/lib/docker >&3
+          echo '{"features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
+          apt-get -o Acquire::Retries=2 install -y -qq docker.io docker-compose-v2
+          systemctl start docker
+          docker version --format '{{.Server.Version}}' >&3
+          docker info -f '{{.Driver}} {{.DockerRootDir}}' >&3
+          mkdir /root/storage-test
+          cd /root/storage-test
+          rev=d34f89b8c5c647dd3ab797a4f5e3c0c7ce9a6436
+          git init -q
+          git fetch --depth=1 -q https://github.com/jc121F1/MiniCloud.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$rev"
+          echo "product $rev" >&3
+          export PIN=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+          docker pull "$PIN"
+          scripts/check-volume-limit.sh "$(docker image inspect -f '{{.Id}}' "$PIN")" >&3 2>&1
+          # Supply only the profile flag to the stock control JVM.
+          sed -i 's/command: java -D/command: java -Dminicloud.storage.qualified=true -D/' install/compose.yaml
+          python3 -u - >&3 2>&1 <<'PY'
+          import os, secrets, subprocess as sp, sys, time
+          sys.path.insert(0,'client')
+          import trial as t
+          t.PASSWORD=secrets.token_hex(20)
+          pin=os.environ['PIN']
+          def start():
+              r=sp.run(['python3','install/setup.py','--allow-image',pin],text=True,capture_output=True,
+                       input=t.OWNER+'\n'+t.PASSWORD+'\n')
+              assert r.returncode==0 and 'Owner verified' in r.stdout, 'installer failed'
+              return t.login(t.OWNER)['token']
+          def api(method,path,body=None,status=200):
+              code,data=t.api(7070,method,'/v1/'+path,body,token)
+              assert code==status,(method,path,code)
+              return data
+          def usage(n):
+              data=api('GET','storage')
+              print('reservations',data)
+              assert data==dict(limitBytes=536870912,reservedBytes=n*67108864,legacyVolumes=0)
+          def launch(name):
+              row=api('POST','instances',dict(name=name,cpu=1,memory=64,image=pin,volumeId=v,mountPath='/data',
+                                                command='/bin/sleep',args=['900']))
+              i=row['id']
+              for _ in range(90):
+                  state=api('GET','instances/'+i)['state']
+                  if state=='RUNNING': return i
+                  assert state not in ('FAILED','ERROR','STOPPED'),state
+                  time.sleep(1)
+              raise RuntimeError('not running')
+          def remove(i):
+              api('DELETE','instances/'+i,status=204)
+              for _ in range(60):
+                  if api('GET','volumes')[0]['attachments']==0: break
+                  time.sleep(1)
+              assert api('GET','volumes')[0]['attachments']==0
+              usage(1)
+          def run(i,cmd):
+              return t.docker('exec','MiniCloud-'+i,'sh','-ec',cmd)
+          def overflow(i):
+              print(run(i,'''if out=$(dd if=/dev/zero of=/data/extra bs=65536 count=128 conv=fsync 2>&1); then exit 1; fi
+          echo "$out" | grep -i "quota exceeded"
+          test "$(wc -c </data/extra)" -le 4194304
+          rm /data/extra'''))
+          token=start()
+          usage(0)
+          v=api('POST','volumes')['id']
+          usage(1)
+          print('created bounded volume',v)
+          first=launch('first')
+          api('DELETE','volumes/'+v,status=409)
+          checksum=run(first,'dd if=/dev/urandom of=/data/payload bs=1048576 count=60 conv=fsync; sha256sum /data/payload')
+          assert len(checksum.split()[0])==64
+          print('60MiB written',checksum)
+          overflow(first)
+          remove(first)
+          print('instance deleted, retained volume charged')
+          sp.run(['docker','stop','minicloud-dev-control','minicloud-dev-metadata'],check=True)
+          pid=t.docker('info','-f','{{.ServerVersion}}')
+          def daemon():
+              return sp.check_output(['systemctl','show','docker','-p','MainPID','--value'],text=True).strip()
+          old=daemon()
+          sp.run(['systemctl','restart','docker'],check=True)
+          assert daemon()!=old and daemon()!='0'
+          print('daemon restarted',pid,old,daemon())
+          token=start()
+          usage(1)
+          assert api('GET','volumes')[0]['id']==v
+          other=launch('replacement')
+          assert other!=first and run(other,'sha256sum /data/payload')==checksum
+          print('replacement checksum matches',first,other)
+          overflow(other)
+          remove(other)
+          api('DELETE','volumes/'+v,status=204)
+          usage(0)
+          assert not api('GET','volumes') and not api('GET','instances')
+          assert 'MiniCloud-'+v not in t.docker('volume','ls','-q').splitlines()
+          print('MC037 PASS cleanup confirmed')
+          PY
+
+          END_GUEST
+          cloud-localds seed.img user-data
+          qemu-img create -f qcow2 scratch.img 16G
+          touch results
+          tail -n+1 -f results &
+          watch=$!
+          trap 'kill "$watch" || true' EXIT
+          sudo timeout 1610 qemu-system-x86_64 -enable-kvm -cpu host -m 9500 -smp 4 -display none -no-reboot -monitor none \
+            -nic user,model=virtio-net-pci -drive file=fresh.img,if=virtio,format=qcow2 \
+            -drive file=scratch.img,if=none,id=scratch,format=qcow2 -device virtio-blk-pci,drive=scratch,serial=mc037scratch -drive file=seed.img,if=virtio,format=raw,readonly=on -serial file:boot.log -serial file:results
+          sleep 2
+          grep -q 'GUEST_EXIT=0' results
