@@ -57,7 +57,26 @@ jobs:
           echo "product $rev" >&3
           export PIN=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
           docker pull "$PIN"
-          scripts/check-volume-limit.sh "$(docker image inspect -f '{{.Id}}' "$PIN")" >&3 2>&1
+          # Project quotas can return ENOSPC. Check backing headroom, project ID and block ceiling separately.
+          cat >/root/check-project <<'CHECK'
+          #!/bin/bash
+          set -eu
+          root=$(docker info -f '{{.DockerRootDir}}')
+          path=$(docker volume inspect -f '{{.Mountpoint}}' "$1")
+          test "$(findmnt -no FSTYPE -T "$path")" = xfs
+          project=$(xfs_io -c stat "$path" | awk '/fsxattr.projid/ {print $NF}')
+          test "$project" -gt 0
+          free=$(df -B1 --output=avail "$root" | tail -1)
+          echo "project=$project backing-free=$free"
+          test "$free" -gt 1073741824
+          report=$(xfs_quota -x -c 'report -p -b -n' "$root")
+          echo "$report"
+          echo "$report" | awk -v id="#$project" '$1 == id && $4 == 65536 && $2 >= 61440 && $2 <= 65536 { ok=1 } END {exit !ok}'
+          CHECK
+          chmod 700 /root/check-project
+          sed -e 's/echo "$result" | grep -i "quota exceeded"/echo "$result"; echo "$result" | grep -Ei "quota exceeded|no space left on device"/' \
+              -e '/^echo "64 MiB/i /root/check-project "$volume"' scripts/check-volume-limit.sh >/root/check-remount
+          sh /root/check-remount "$(docker image inspect -f '{{.Id}}' "$PIN")" >&3 2>&1
           # Supply only the profile flag to the stock control JVM.
           sed -i 's/command: java -D/command: java -Dminicloud.storage.qualified=true -D/' install/compose.yaml
           python3 -u - >&3 2>&1 <<'PY'
@@ -100,9 +119,13 @@ jobs:
               return t.docker('exec','MiniCloud-'+i,'sh','-ec',cmd)
           def overflow(i):
               print(run(i,'''if out=$(dd if=/dev/zero of=/data/extra bs=65536 count=128 conv=fsync 2>&1); then exit 1; fi
-          echo "$out" | grep -i "quota exceeded"
+          echo "$out" | grep -Ei "quota exceeded|no space left on device"
+          wc -c /data/payload /data/extra
+          test "$(wc -c </data/payload)" -eq 62914560
           test "$(wc -c </data/extra)" -le 4194304
-          rm /data/extra'''))
+          '''))
+              sp.run(['/root/check-project','MiniCloud-'+v],check=True)
+              run(i,'rm /data/extra')
           token=start()
           usage(0)
           v=api('POST','volumes')['id']
