@@ -8,6 +8,7 @@ import java.util.Set;
 
 /** Existing instance:* grants must not acquire network or storage administration. */
 public enum AttachmentAction implements ActionDefinition {
+    RECOVERY(ServiceId.STORAGE, "ManageRecovery", InstanceResourceType.ACCOUNT),
     MANAGE_VOLUMES(ServiceId.STORAGE, "ManageVolumes", InstanceResourceType.ACCOUNT),
     ATTACH_VOLUME(ServiceId.STORAGE, "AttachVolume", InstanceResourceType.VOLUME),
     MANAGE_NETWORKS(ServiceId.NETWORK, "ManageNetworks", InstanceResourceType.ACCOUNT),

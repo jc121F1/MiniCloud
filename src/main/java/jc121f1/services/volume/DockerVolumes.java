@@ -44,6 +44,14 @@ public final class DockerVolumes implements VolumeBackend {
     }
 
     @Override
+    public void requireRecoverySupport() {
+        requireCapacitySupport();
+        if (!Boolean.getBoolean("minicloud.recovery.synthetic")) {
+            throw new ConflictException("Recovery requires an isolated synthetic profile");
+        }
+    }
+
+    @Override
     public void create(String id) {
         requireCapacitySupport();
         try {
@@ -138,8 +146,8 @@ public final class DockerVolumes implements VolumeBackend {
         try {
             var helper = docker.inspectContainerCmd("MiniCloud-copy-" + id).exec();
             var config = helper.getConfig();
-            if (!HELPER.equals(config.getImage()) || config.getLabels() == null
-                    || !id.equals(config.getLabels().get(DESTINATION))) {
+            var labels = config == null ? null : config.getLabels();
+            if (labels == null || !HELPER.equals(config.getImage()) || !id.equals(labels.get(DESTINATION))) {
                 throw new ConflictException("Copy helper identity mismatch");
             }
             removeHelper(helper.getId());

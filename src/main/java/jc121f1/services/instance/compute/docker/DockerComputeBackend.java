@@ -147,16 +147,30 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
         }
     }
 
+    public jc121f1.services.volume.DockerImages customImages() {
+        return new jc121f1.services.volume.DockerImages(dockerClient);
+    }
+
+    private String ordinaryImage(String reference) {
+        var result = dockerClient.inspectImageCmd(reference).exec();
+        var config = result.getConfig();
+        var labels = config == null ? null : config.getLabels();
+        if (labels != null && labels.containsKey(jc121f1.services.volume.DockerImages.IMAGE_LABEL)) {
+            throw new ConflictException("Captured images require an authorized local reference");
+        }
+        return result.getId();
+    }
+
     @Override
     public String resolveImage(String reference) {
         requireOpen();
         try {
             String id;
             try {
-                id = dockerClient.inspectImageCmd(reference).exec().getId();
+                id = ordinaryImage(reference);
             } catch (NotFoundException missing) {
                 pullImage(reference);
-                id = dockerClient.inspectImageCmd(reference).exec().getId();
+                id = ordinaryImage(reference);
             }
             if (id != null && id.matches("sha256:[0-9a-f]{64}")) {
                 return id;

@@ -56,11 +56,12 @@ public final class DockerImages {
     }
 
     private static void checkConfig(ContainerConfig config) {
+        var volumes = config == null ? null : config.getVolumes();
         require(config != null && Arrays.equals(config.getEntrypoint(), new String[]{"/bin/sleep"})
                 && Arrays.equals(config.getCmd(), new String[]{"900"})
                 && Arrays.equals(config.getEnv(), new String[]{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
                 && config.getHealthcheck() == null
-                && (config.getVolumes() == null || config.getVolumes().isEmpty()));
+                && (volumes == null || volumes.isEmpty()));
     }
 
     private static void checkSize(Long bytes) {
@@ -70,14 +71,17 @@ public final class DockerImages {
     private String stoppedContainer(Instance source) {
         var inventory = DockerInventory.from(docker.listContainersCmd().withShowAll(true).exec());
         var owned = inventory.owned().get(source.id());
-        require(!inventory.blocked().contains(source.id()) && owned != null && owned.getStatus() == ComputeStatus.STOPPED);
+        if (owned == null || inventory.blocked().contains(source.id()) || owned.getStatus() != ComputeStatus.STOPPED) {
+            throw new ConflictException("Stopped container unavailable");
+        }
         var container = docker.inspectContainerCmd(owned.getId()).withSize(true).exec();
+        var mounts = container.getMounts();
         require(owned.getId().equals(container.getId()) && owned.getName().equals(container.getName())
                 && source.imageDigest().equals(container.getImageId())
                 && source.imageDigest().equals(docker.inspectImageCmd(BASE).exec().getId())
                 && container.getState() != null && "exited".equals(container.getState().getStatus())
                 && Boolean.FALSE.equals(container.getState().getRunning())
-                && container.getMounts() != null && container.getMounts().isEmpty()
+                && mounts != null && mounts.isEmpty()
                 && container.getHostConfig() != null && Boolean.FALSE.equals(container.getHostConfig().getPrivileged())
                 && ("bridge".equals(container.getHostConfig().getNetworkMode())
                     || "default".equals(container.getHostConfig().getNetworkMode())));
@@ -111,10 +115,19 @@ public final class DockerImages {
 
     private InspectImageResponse ownedImage(String id) {
         var image = docker.inspectImageCmd(tag(id)).exec();
-        require(image.getId() != null && image.getId().matches("sha256:[0-9a-f]{64}")
-                && image.getConfig() != null && image.getConfig().getLabels() != null
-                && id.equals(image.getConfig().getLabels().get(IMAGE_LABEL)));
+        var pin = image.getId();
+        var labels = labels(image);
+        require(pin != null && pin.matches("sha256:[0-9a-f]{64}") && id.equals(labels.get(IMAGE_LABEL)));
         return image;
+    }
+
+    private static Map<String, String> labels(InspectImageResponse image) {
+        var config = image.getConfig();
+        var labels = config == null ? null : config.getLabels();
+        if (labels == null) {
+            throw new ConflictException("Image identity missing");
+        }
+        return labels;
     }
 
     private String verified(String id, String sourceId) {
@@ -122,7 +135,7 @@ public final class DockerImages {
         checkSize(image.getSize());
         checkConfig(image.getConfig());
         if (sourceId != null) {
-            require(sourceId.equals(image.getConfig().getLabels().get(INSTANCE_LABEL_KEY)));
+            require(sourceId.equals(labels(image).get(INSTANCE_LABEL_KEY)));
         }
         return image.getId();
     }
