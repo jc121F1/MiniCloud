@@ -78,3 +78,28 @@ The operator then uses `status`, `stop` and `start` with `--id`. Detaching the p
 ## Tests
 
 `python3 -B client/test_minicloud.py` runs offline. `client/trial.py` installs MiniCloud and exercises this client with real containers and injected faults. Run it only on a disposable Docker host. It is not the timed MC-035 release trial.
+
+## Browse the API and manage an account
+
+`python3 client/minicloud.py login` checks the configured sign-in and prints the account ID. Service credentials take precedence when both ID and secret are set. No login token is saved. Run `python3 client/minicloud.py list --limit 25` to list visible instances. If `nextAfter` is non-null, use it with `--after` for the next page. A full final page can be followed by an empty page.
+
+The Gradle task `./gradlew generateOpenApiSpec` processes the Java annotations into `build/openapi-spec/classes/openapi-plugin/openapi-default.json`. MiniCloud publishes the combined specification at `GET /openapi` on the instance service. To export the installed version using your configured sign-in, run the following with jq installed.
+
+```sh
+python3 client/minicloud.py openapi | jq -e '.spec' > minicloud-openapi.json
+```
+
+Use the instance service for `/v1/instances`, Auth for `/users` and `/credentials`, and the policy service on 7072 for `/policies`. The combined spec lists routes across services. The [local console](../console/README.md) uses the same sign-in and instance API as the CLI.
+
+All account commands below are subcommands of `python3 client/minicloud.py`. Check the account with `login` before making changes.
+
+| Command | Effect |
+|---|---|
+| `user-create EMAIL` | Create a user in the current account. Supply their password at the prompt or through `MINICLOUD_NEW_PASSWORD`. For first-owner setup use the installer. |
+| `user-describe USER_ID` | Inspect a user. |
+| `user-delete USER_ID` | Delete the specified user immediately. |
+| `transfer-ownership USER_ID` | Transfer the current account to this user immediately. |
+| `credential-generate --output FILE` | Authenticate with email and password and save the new credential ID and secret in a new private JSON file (mode 0600). |
+| `credential-invalidate CREDENTIAL_ID` | Revoke a credential. |
+
+Keep credential files outside the repository in a private directory. A failed generation can leave an empty file. If Auth did not confirm a change, check the account before retrying. A lost credential response cannot be recovered by replaying generation.

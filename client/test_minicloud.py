@@ -72,7 +72,8 @@ class ClientTest(unittest.TestCase):
         origin = f"http://127.0.0.1:{server.server_port}"
         environment = patch.dict(os.environ, dict(MINICLOUD_API_URL=origin, MINICLOUD_AUTH_URL=origin,
                                                   MINICLOUD_EMAIL="owner@example.invalid",
-                                                  MINICLOUD_PASSWORD="synthetic-password"))
+                                                  MINICLOUD_PASSWORD="synthetic-password", MINICLOUD_CREDENTIAL_ID="",
+                                                  MINICLOUD_CREDENTIAL_SECRET=""))
         environment.start()
         self.addCleanup(environment.stop)
         poll = patch("minicloud.POLL_SECONDS", 0.02)
@@ -81,8 +82,9 @@ class ClientTest(unittest.TestCase):
 
     def run_client(self, *args, script=(), timeout=5):
         self.script, self.seen = list(script), []
+        extra = ["--timeout", str(timeout)] if args[0] in ("deploy", "start", "stop", "status", "logs", "delete") else []
         output = io.StringIO()
-        with patch.object(sys, "argv", ["minicloud", *map(str, args), "--timeout", str(timeout)]), \
+        with patch.object(sys, "argv", ["minicloud", *map(str, args), *extra]), \
                 contextlib.redirect_stdout(output):
             code = minicloud.main()
         self.assertEqual([], self.script, "unused responses")
@@ -252,6 +254,47 @@ class ClientTest(unittest.TestCase):
             self.spec.write_text(json.dumps(dict(name="app", image=image)))
             self.assertEqual((2, []), (self.deploy()[0], self.seen))
         self.assertFalse(self.state.exists())
+
+    def test_read_live_spec(self):
+        spec = dict(openapi="3.0.0", paths={"/v1/instances": {}})
+        self.assertEqual(spec, self.run_client("openapi", script=[("GET", (200, spec))])[1]["spec"])
+        self.assertEqual("/openapi", self.seen[0][1])
+        self.assertEqual(6, self.run_client("openapi", script=[("GET", (200, {}))])[0])
+
+    def test_list_login_and_pagination(self):
+        self.assertEqual("a-1", self.run_client("login")[1]["accountId"])
+        code, page = self.run_client("list", "--limit", "1", "--after", "i-0", script=[("GET", (200, [row()]))])
+        self.assertEqual((0, "i-1", [row()]), (code, page["nextAfter"], page["instances"]))
+        self.assertEqual("/v1/instances?limit=1&after=i-0", self.seen[0][1])
+        self.assertEqual(None, self.run_client("list", script=[("GET", (200, []))])[1]["nextAfter"])
+        self.assertEqual(3, self.run_client("list", script=[("GET", error(403))])[0])
+        self.login = error(401, "synthetic-password")
+        self.assertEqual(3, self.run_client("login")[0])
+
+    def test_auth_requests_restrict_fields_and_never_fall_back_to_registration(self):
+        with patch.dict(os.environ, MINICLOUD_NEW_PASSWORD="synthetic-password"):
+            result = dict(userId="u-1", passwordHash="synthetic-password")
+            code, report = self.run_client("user-create", "u@example.invalid", script=[("POST", (200, result))])
+            self.assertEqual((0, "u-1"), (code, report["userId"]))
+            self.assertEqual("a-1", self.seen[0][2]["accountId"])
+            for action in ("user-describe", "user-delete", "transfer-ownership"):
+                self.assertEqual(3, self.run_client(action, "u-1", script=[("POST", error(403))])[0])
+            self.login = (200, dict(token="session-token", accountId=None))
+            self.assertEqual(6, self.run_client("user-create", "u@example.invalid")[0])
+            self.assertEqual([], self.seen)
+
+    def test_generate_private_file_exchange_and_invalidate(self):
+        output = self.home / "credential"
+        response = dict(accountId="a-1", credentialId="cred", secret="synthetic-secret")
+        code, report = self.run_client("credential-generate", "--output", output, script=[("POST", (200, response))])
+        self.assertEqual(0, code)
+        self.assertNotIn("synthetic-secret", json.dumps(report))
+        self.assertEqual(0o600, output.stat().st_mode & 0o777)
+        self.assertEqual(2, self.run_client("credential-generate", "--output", output)[0])
+        with patch.dict(os.environ, MINICLOUD_CREDENTIAL_ID="cred", MINICLOUD_CREDENTIAL_SECRET="synthetic-secret"):
+            self.assertEqual(0, self.run_client("login", script=[("POST", self.login)])[0])
+            self.assertEqual(("/credentials/exchange", json.loads(output.read_text())), self.seen[0][1:])
+        self.assertEqual(0, self.run_client("credential-invalidate", "cred", script=[("POST", (204, None))])[0])
 
     def test_concurrent_command_is_refused_but_reads_continue(self):
         self.created()

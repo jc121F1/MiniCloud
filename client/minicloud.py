@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy and clean up one pinned-image workload through the MiniCloud v1 API.
+"""Manage MiniCloud instances, users and credentials.
 
 Prints exactly one JSON object. See README.md for exit codes and recovery.
 """
@@ -111,11 +111,13 @@ class Api:
             status, session = send(auth, "POST", path, body, timeout=self.remaining(15))
             if status == 200:
                 self.token, self.account = session["token"], session["accountId"]
+                if not all(isinstance(value, str) and value.strip() for value in (self.token, self.account)):
+                    raise ValueError
         except (*UNREACHABLE, KeyError, TypeError):
             raise Failure(UNKNOWN, "unavailable", "No usable answer from the auth service",
                           "Check that MiniCloud is running, then retry.") from None
         if status != 200:
-            raise rejected(status, session)
+            raise rejected(status, {})
 
     def remaining(self, limit):
         return max(1, min(limit, self.deadline - time.monotonic()))
@@ -123,7 +125,8 @@ class Api:
     def call(self, method, path="", body=None, limit=15):
         status, answer = send(self.url, method, "/v1/instances" + path, body, self.token, self.remaining(limit))
         # Every v1 error carries a request ID. Anything else proves nothing about the instance.
-        known = isinstance(answer, dict) and (status == 200 or answer.get("requestId"))
+        known = (isinstance(answer, dict) and (status == 200 or answer.get("requestId"))) or (
+            status == 200 and method == "GET" and path.startswith("?") and isinstance(answer, list))
         if status not in (202, 204) and not known:
             raise Unexpected(f"HTTP {status} did not come from the MiniCloud v1 API")
         return status, answer
@@ -161,6 +164,10 @@ def load_spec(path):
         spec = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise Failure(USAGE, "configuration", f"Cannot read {path}: {error}", "Correct the workload file.") from None
+    return validate_spec(spec)
+
+
+def validate_spec(spec):
     if not isinstance(spec, dict) or "clientToken" in spec:
         raise Failure(USAGE, "configuration", "The workload must be a JSON object without clientToken",
                       "Remove clientToken. The state file supplies it.")
@@ -431,6 +438,103 @@ def delete(args, deadline):
                 raise failure
 
 
+def login(args, deadline):
+    return dict(accountId=Api(deadline).account)
+
+
+def openapi(args, deadline):
+    api = Api(deadline)
+    try:
+        code, spec = send(api.url, "GET", "/openapi", token=api.token)
+    except UNREACHABLE as error:
+        raise unreachable(error, "Cannot read OpenAPI", "Retry the read.") from None
+    if code != 200:
+        raise rejected(code, {})
+    if not isinstance(spec, dict) or not str(spec.get("openapi")).startswith("3.") or not spec.get("paths"):
+        raise Unexpected("No OpenAPI 3 specification")
+    return dict(spec=spec)
+
+
+def instances(api, limit, after):
+    query = dict(limit=limit)
+    if after:
+        query["after"] = after
+    try:
+        code, rows = api.call("GET", "?" + urlencode(query))
+    except UNREACHABLE as error:
+        raise unreachable(error, "Cannot list instances", "Retry the read.") from None
+    if code != 200:
+        raise rejected(code, rows)
+    if not isinstance(rows, list):
+        raise Unexpected("Expected an instance list")
+    return dict(instances=rows, nextAfter=rows[-1]["id"] if len(rows) == limit else None)
+
+
+def list_instances(args, deadline):
+    return instances(Api(deadline), args.limit, args.after)
+
+
+def auth_request(path, body, token=None, expected=200):
+    origin = base_url("MINICLOUD_AUTH_URL", "http://127.0.0.1:7071")
+    try:
+        status, result = send(origin, "POST", path, body, token)
+    except UNREACHABLE:
+        status, result = 500, None
+    if status >= 500 or (status == 200 and not isinstance(result, dict)):
+        raise Failure(UNKNOWN, "unknown", "No confirmation from Auth",
+                      "Check the account before repeating this operation.", outcomeUnknown=True)
+    if status != expected:
+        # Do not echo Auth responses that could include secret inputs.
+        raise rejected(status, {})
+    return result
+
+
+def password(variable, prompt):
+    value = os.environ.get(variable)
+    if not value and sys.stdin.isatty():
+        value = getpass.getpass(prompt)
+    if not value:
+        raise Failure(USAGE, "configuration", f"Missing {variable}", "Set it or use a terminal.")
+    return value
+
+
+def manage(args, deadline):
+    api = Api(deadline)
+    if args.command == "user-create":
+        body = dict(accountId=api.account, userEmail=args.email,
+                    password=password("MINICLOUD_NEW_PASSWORD", "New user's password: "))
+    elif args.command == "transfer-ownership":
+        body = dict(newOwnerUserId=args.user_id)
+    elif args.command == "credential-invalidate":
+        body = dict(credentialId=args.credential_id)
+    else:
+        body = dict(userId=args.user_id)
+    result = auth_request(args.route, body, api.token, 204 if args.command == "credential-invalidate" else 200)
+    return {key: result[key] for key in ("accountId", "userId", "email", "ownerId") if key in (result or {})}
+
+
+def generate(args, deadline):
+    email = os.environ.get("MINICLOUD_EMAIL")
+    if not email:
+        raise Failure(USAGE, "configuration", "Missing MINICLOUD_EMAIL", "Set your user email.")
+    body = dict(email=email, password=password("MINICLOUD_PASSWORD", "MiniCloud password: "))
+    try:
+        output = open(args.output, "x", opener=lambda path, flags: os.open(path, flags, 0o600))
+    except OSError:
+        raise Failure(USAGE, "configuration", "Cannot create credential file", "Choose a new private path.") from None
+    with output:
+        result = auth_request("/credentials/generate", body)
+        try:
+            json.dump(dict(credentialId=result["credentialId"], secret=result["secret"]), output)
+            output.flush()
+            os.fsync(output.fileno())
+        except (KeyError, OSError):
+            raise Failure(UNKNOWN, "credential", "Could not save generated credential",
+                          "Invalidate this credential before generating another.",
+                          credentialId=result.get("credentialId"), outcomeUnknown=True) from None
+    return dict(credentialId=result["credentialId"], accountId=result["accountId"])
+
+
 def parser():
     root = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = root.add_subparsers(dest="command", required=True)
@@ -454,6 +558,23 @@ def parser():
             command.add_argument("--tail", type=int, help="newest records, 1 to 1000")
             command.add_argument("--since", help="RFC 3339 UTC time")
         command.add_argument("--timeout", type=float, default=120, help="overall deadline in seconds")
+    commands.add_parser("login", help="check user login or credential exchange").set_defaults(run=login)
+    commands.add_parser("openapi", help="fetch the generated API specification").set_defaults(run=openapi)
+    listing = commands.add_parser("list", help="list a page of visible instances")
+    listing.set_defaults(run=list_instances)
+    listing.add_argument("--after", help="previous page's nextAfter")
+    listing.add_argument("--limit", type=int, default=100, help="page size, 1 to 100")
+    credential = commands.add_parser("credential-generate", help="generate a service credential with user login")
+    credential.set_defaults(run=generate)
+    credential.add_argument("--output", required=True, help="new private JSON file")
+    for name, route, field in (("user-create", "/users/create", "email"),
+                               ("user-describe", "/users/describe", "user_id"),
+                               ("user-delete", "/users/delete", "user_id"),
+                               ("transfer-ownership", "/users/transfer-ownership", "user_id"),
+                               ("credential-invalidate", "/credentials/invalidate", "credential_id")):
+        command = commands.add_parser(name, help=f"POST {route} in the authenticated account")
+        command.set_defaults(run=manage, route=route)
+        command.add_argument(field)
     return root
 
 
@@ -463,7 +584,7 @@ def main():
     if getattr(args, "state", None):
         args.state = os.path.realpath(args.state)  # One file, one lock, also through a symbolic link.
     try:
-        report = dict(ok=True, **args.run(args, time.monotonic() + args.timeout))
+        report = dict(ok=True, **args.run(args, time.monotonic() + getattr(args, "timeout", 15)))
     except Failure as failure:
         code, report = failure.code, failure.report
     except KeyboardInterrupt:
