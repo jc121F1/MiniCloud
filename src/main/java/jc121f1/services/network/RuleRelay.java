@@ -32,6 +32,12 @@ public final class RuleRelay {
         if (local.isAnyLocalAddress() || local.isLoopbackAddress()) {
             throw new IOException("No source bridge");
         }
+        // Only owner-mediated transfers require a TCP-ready destination before listening.
+        if ("1".equals(System.getenv("MC_PROBE"))) {
+            try (Socket probe = new Socket()) {
+                probe.connect(new InetSocketAddress(target, port), 3000);
+            }
+        }
         try (ServerSocket listener = new ServerSocket(port, 64, local)) {
             Files.createFile(Path.of("/tmp/ready"));
             while (true) {

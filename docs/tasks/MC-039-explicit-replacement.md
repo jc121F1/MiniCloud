@@ -8,7 +8,7 @@ assigned_to: coordinator
 ecosystem: Codex
 approval_record: "2026-12-31 Jack selected Approve explicit replacement at 10:44:30 ET. Owner-approved handoff of existing private grants after readiness verification."
 depends_on: [MC-014, MC-016]
-files: [src/main/java/jc121f1/services/network/**, src/main/java/jc121f1/services/volume/AttachmentAction.java, src/main/java/jc121f1/services/authz/AuthorizationRules.java, src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/mc039/**, src/test/java/jc121f1/service/authz/ActionRegistryTest.java, docs/instance-extensions.md, .github/workflows/replace-guest.yml]
+files: [src/main/java/jc121f1/services/network/**, src/main/java/jc121f1/services/volume/AttachmentAction.java, src/main/java/jc121f1/services/authz/AuthorizationRules.java, src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/mc039/**, src/test/java/jc121f1/mc014/PrivateNetworksTest.java, src/test/java/jc121f1/service/authz/ActionRegistryTest.java, docs/instance-extensions.md, .github/workflows/replace-guest.yml]
 branch: codex/replace
 base_commit: 56b42e63abba023cebf52cd0b609e52f434d6f0e
 worktree: /workspace/replace
