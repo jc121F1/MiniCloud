@@ -71,6 +71,14 @@ public final class ResourceHandlers {
         ctx.json(component.catalog().list(AuthContext.require(ctx), Kind.VOLUME));
     }
 
+    @OpenApi(operationId = "storageUsage", path = "/v1/storage", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(
+                    from = jc121f1.services.volume.AttachmentCatalog.Storage.class)))
+    public void storage(Context ctx) {
+        empty(ctx);
+        ctx.header("Cache-Control", "no-store").json(component.catalog().storage(AuthContext.require(ctx)));
+    }
+
     @OpenApi(operationId = "createVolume", path = "/v1/volumes", methods = HttpMethod.POST,
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
     public void createVolume(Context ctx) {

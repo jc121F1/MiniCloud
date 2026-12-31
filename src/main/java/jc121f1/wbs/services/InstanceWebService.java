@@ -57,6 +57,7 @@ public class InstanceWebService extends WebService {
                 var resources = new ResourceHandlers(component);
                 get("v1/audit", resources::audit);
                 get("v1/volumes", resources::volumes);
+                get("v1/storage", resources::storage);
                 post("v1/volumes", resources::createVolume);
                 delete("v1/volumes/{id}", resources::deleteVolume);
                 get("v1/networks", resources::networks);

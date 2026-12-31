@@ -25,6 +25,9 @@ import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.from
 /** Attachment counts change only in the transaction inserting or deleting the instance row. */
 @Singleton
 public final class AttachmentCatalog {
+    static final long VOLUME_BYTES = 64L * 1024 * 1024;
+    private static final long LIMIT = 8 * VOLUME_BYTES;
+    private static final String CAPACITY = "capacityBytes";
     private static final String TABLE = "MiniCloudAttachments";
     private final DynamoDbAsyncClient db;
     private final VolumeBackend volumes;
@@ -32,7 +35,9 @@ public final class AttachmentCatalog {
     private final java.util.Set<String> provisioning = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private boolean initialized;
 
-    public record Entry(String id, String phase, int attachments) { }
+    public record Entry(String id, String phase, int attachments, Long capacityBytes) { }
+
+    public record Storage(long limitBytes, long reservedBytes, long legacyVolumes) { }
 
     public enum Kind {
         VOLUME("vol-", AttachmentAction.MANAGE_VOLUMES, AttachmentAction.ATTACH_VOLUME, InstanceResourceType.VOLUME),
@@ -86,6 +91,39 @@ public final class AttachmentCatalog {
                 InstanceResourceType.ACCOUNT, caller.accountId()));
     }
 
+    public Storage storage(AuthenticatedSession caller) {
+        var entries = list(caller, Kind.VOLUME);
+        long legacy = entries.stream().filter(entry -> entry.capacityBytes() == null).count();
+        long reserved = entries.stream().filter(entry -> entry.capacityBytes() != null)
+                .mapToLong(Entry::capacityBytes).sum();
+        return new Storage(LIMIT, reserved, legacy);
+    }
+
+    // The counter is outside both resource prefixes. Resource and counter always commit together.
+    private void allocate(String account, Map<String, AttributeValue> item, boolean reserve) {
+        var change = TransactWriteItem.builder().update(u -> u.tableName(TABLE).key(key(account, "storage"))
+                .conditionExpression(reserve ? "attribute_not_exists(rid) OR reservedBytes <= :bound"
+                        : "reservedBytes >= :bound")
+                .updateExpression("ADD reservedBytes :delta")
+                .expressionAttributeValues(Map.of(":bound", fromN(Long.toString(reserve ? LIMIT - VOLUME_BYTES : VOLUME_BYTES)),
+                        ":delta", fromN(Long.toString(reserve ? VOLUME_BYTES : -VOLUME_BYTES))))).build();
+        var resource = reserve
+                ? TransactWriteItem.builder().put(p -> p.tableName(TABLE).item(item)
+                        .conditionExpression("attribute_not_exists(rid)")).build()
+                : TransactWriteItem.builder().delete(d -> d.tableName(TABLE).key(item)
+                        .conditionExpression("phase = :deleting AND capacityBytes = :size")
+                        .expressionAttributeValues(Map.of(":deleting", fromS("DELETING"),
+                                ":size", fromN(Long.toString(VOLUME_BYTES))))).build();
+        try {
+            db.transactWriteItems(t -> t.transactItems(resource, change)).join();
+        } catch (CompletionException failure) {
+            if (failure.getCause() instanceof software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException) {
+                throw new ConflictException("Storage quota exhausted or reservation changed. Check storage usage and retry");
+            }
+            throw failure;
+        }
+    }
+
     public Entry create(AuthenticatedSession caller, Kind kind) {
         manage(caller, kind);
         initialize();
@@ -96,14 +134,21 @@ public final class AttachmentCatalog {
         // The single controller distinguishes an in-flight provision from a stranded CREATING row.
         provisioning.add(id);
         try {
-            db.putItem(p -> p.tableName(TABLE).item(item).conditionExpression("attribute_not_exists(rid)")).join();
             if (kind == Kind.VOLUME) {
+                volumes.requireCapacitySupport();
+                if (storage(caller).legacyVolumes() != 0) {
+                    throw new ConflictException("Unbounded legacy volumes require migration before allocation");
+                }
+                item.put(CAPACITY, fromN(Long.toString(VOLUME_BYTES)));
+                allocate(caller.accountId(), item, true);
                 volumes.create(id);
+            } else {
+                db.putItem(p -> p.tableName(TABLE).item(item).conditionExpression("attribute_not_exists(rid)")).join();
             }
             db.updateItem(u -> u.tableName(TABLE).key(key(caller.accountId(), id))
                     .conditionExpression("phase = :old").updateExpression("SET phase = :new")
                     .expressionAttributeValues(Map.of(":old", fromS("CREATING"), ":new", fromS("AVAILABLE")))).join();
-            return new Entry(id, "AVAILABLE", 0);
+            return new Entry(id, "AVAILABLE", 0, kind == Kind.VOLUME ? VOLUME_BYTES : null);
         } finally {
             provisioning.remove(id);
         }
@@ -122,7 +167,8 @@ public final class AttachmentCatalog {
                             ":prefix", fromS(kind.prefix)))).join();
             for (var row : page.items()) {
                 int count = Integer.parseInt(row.get("refs").n());
-                entries.add(new Entry(row.get("rid").s(), count > 0 ? "IN_USE" : row.get("phase").s(), count));
+                entries.add(new Entry(row.get("rid").s(), count > 0 ? "IN_USE" : row.get("phase").s(), count,
+                        row.containsKey(CAPACITY) ? Long.valueOf(row.get(CAPACITY).n()) : null));
             }
             cursor = page.lastEvaluatedKey();
         } while (!cursor.isEmpty());
@@ -137,10 +183,11 @@ public final class AttachmentCatalog {
             throw new ConflictException("Creation still in progress");
         }
         var key = key(caller.accountId(), id);
+        Map<String, AttributeValue> deleting;
         try {
-            db.updateItem(u -> u.tableName(TABLE).key(key)
+            deleting = db.updateItem(u -> u.tableName(TABLE).key(key).returnValues("ALL_NEW")
                     .conditionExpression("refs = :zero").updateExpression("SET phase = :deleting")
-                    .expressionAttributeValues(Map.of(":zero", fromN("0"), ":deleting", fromS("DELETING")))).join();
+                    .expressionAttributeValues(Map.of(":zero", fromN("0"), ":deleting", fromS("DELETING")))).join().attributes();
         } catch (CompletionException error) {
             if (error.getCause() instanceof ConditionalCheckFailedException) {
                 throw new ConflictException("Resource unavailable or attached");
@@ -149,6 +196,10 @@ public final class AttachmentCatalog {
         }
         if (kind == Kind.VOLUME) {
             volumes.delete(id);
+            if (deleting.containsKey(CAPACITY)) {
+                allocate(caller.accountId(), key, false);
+                return;
+            }
         }
         db.deleteItem(d -> d.tableName(TABLE).key(key)).join();
     }
@@ -167,6 +218,12 @@ public final class AttachmentCatalog {
         var row = db.getItem(g -> g.tableName(TABLE).consistentRead(true).key(key(caller.accountId(), id))).join().item();
         if (!fromS("AVAILABLE").equals(row.get("phase"))) {
             throw new ResourceNotFoundException("Resource unavailable");
+        }
+        if (kind == Kind.VOLUME) {
+            volumes.requireCapacitySupport();
+            if (!fromN(Long.toString(VOLUME_BYTES)).equals(row.get(CAPACITY))) {
+                throw new ConflictException("Unbounded legacy volume requires migration");
+            }
         }
         if (kind == Kind.VOLUME && !fromN("0").equals(row.get("refs"))) {
             throw new ConflictException("Volume already attached");
