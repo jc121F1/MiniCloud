@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-037
-status: in_progress
+status: review
 priority: P1
 owner: coordinator
 assigned_to: coordinator
@@ -12,15 +12,15 @@ files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/wbs/serv
 branch: codex/mc037
 base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
 worktree: /workspace/mc037
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: c540ffe7ca5fd80531603c8ec883fcc78517428b
+handoff_record: "2026-12-31 Four focused tests passed with DynamoDB Local and rootless Docker. Positive volume enforcement remains unqualified."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Verify safe Docker rejection and qualify actual write ceilings where supported."
+next_action: "Keep draft until supported-host write and restart qualification."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-31
@@ -49,7 +49,7 @@ Coordinator owns the paths above and disposable local test resources.
 Positive disk qualification needs a Docker volume root with project quotas.
 
 ## Handoff
-Pending.
+Java 25 offline Gradle test with jc121f1.mc037.* and jc121f1.mc013.*, checkstyleMain and checkstyleTest passed. Disposable DynamoDB Local covered concurrent admission, retained reservations, restart, lost removal and legacy rows. Loopback GET /v1/storage verified usage and denial with synthetic authentication and mocked storage. Real rootless Docker rejected size=67108864 even with the test qualification flag. The [qualification script](../../scripts/check-volume-limit.sh) stopped at volume creation. No positive hard-byte claim. See [upgrade limits](../storage-quotas.md). Full build tracked in the draft.
 
 ## Integration and acceptance
 Pending.
