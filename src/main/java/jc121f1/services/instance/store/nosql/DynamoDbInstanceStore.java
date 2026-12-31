@@ -155,6 +155,8 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 || !Objects.equals(previous.containerPort(), updated.containerPort())
                 || !Objects.equals(previous.hostPort(), updated.hostPort())
                 || !Objects.equals(previous.assignedHostPort(), updated.assignedHostPort())
+                || !Objects.equals(previous.instanceType(), updated.instanceType())
+                || !previous.tags().equals(updated.tags())
                 || previous.cpu() != updated.cpu() || previous.memory() != updated.memory()) {
             throw new IllegalArgumentException("Instance launch configuration cannot change");
         }

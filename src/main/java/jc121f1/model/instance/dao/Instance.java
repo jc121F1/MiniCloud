@@ -31,6 +31,8 @@ public record Instance(@OpenApiRequired String name,
                        String command,
                        List<String> args,
                        Map<String, String> env,
+                       String instanceType,
+                       Map<String, String> tags,
                        Integer containerPort,
                        Integer hostPort,
                        Integer assignedHostPort,
@@ -64,6 +66,7 @@ public record Instance(@OpenApiRequired String name,
             hostAddress = "127.0.0.1";
         }
         args = args == null ? List.of() : List.copyOf(args);
+        tags = tags == null ? Map.of() : Map.copyOf(tags);
         env = env == null ? Map.of() : Map.copyOf(env);
         // Rows written before image selection always used this image, independent of today's default.
         if (image == null) {

@@ -16,16 +16,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** cpu is measured in whole CPUs, memory in MiB. Arguments and environment are stored in clear text. */
+/** cpu is measured in whole CPUs, memory in MiB. Tags, arguments and environment are stored in clear text. */
 @Builder(toBuilder = true)
 @JsonIgnoreProperties("accountId")
 public record CreateInstanceRequest(@NotBlank(message = "required")
                                     @JsonDeserialize(using = StrictStringDeserializer.class)
                                     String name,
                                     @JsonDeserialize(using = WholeNumberDeserializer.class)
-                                    @Positive(message = "must_be_positive") int cpu,
+                                    @Positive(message = "must_be_positive") Integer cpu,
                                     @JsonDeserialize(using = WholeNumberDeserializer.class)
-                                    @Positive(message = "must_be_positive") int memory,
+                                    @Positive(message = "must_be_positive") Integer memory,
                                     @Pattern(regexp = "[A-Za-z0-9_-]{1,64}", message = "invalid_format")
                                     @JsonDeserialize(using = StrictStringDeserializer.class)
                                     String clientToken,
@@ -40,20 +40,40 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
                                     @JsonDeserialize(using = PortDeserializer.class)
                                     Integer containerPort,
                                     @JsonDeserialize(using = PortDeserializer.class)
-                                    Integer hostPort) {
+                                    Integer hostPort,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class)
+                                    String instanceType,
+                                    @JsonDeserialize(contentUsing = StrictStringDeserializer.class)
+                                    Map<String, String> tags) {
 
     private static final String INVALID_STRING = "\u0000";
 
+    /** Existing callers using explicit limits may omit type and tags. */
+    public CreateInstanceRequest(String name, int cpu, int memory, String clientToken, String image, String command,
+                                 List<String> args, Map<String, String> env, Integer containerPort, Integer hostPort) {
+        this(name, cpu, memory, clientToken, image, command, args, env, containerPort, hostPort, null, Map.of());
+    }
+
     public CreateInstanceRequest {
+        // Preserve the original positive-number violations for missing raw limits.
+        if (instanceType == null) {
+            cpu = cpu == null ? 0 : cpu;
+            memory = memory == null ? 0 : memory;
+        }
         // Convert null elements to invalid input for validation after authorization.
         args = args == null ? List.of() : List.copyOf(args.stream()
                 .map(value -> value == null ? INVALID_STRING : value).toList());
+        env = immutableEntries(env);
+        tags = immutableEntries(tags);
+    }
+
+    private static Map<String, String> immutableEntries(Map<String, String> input) {
         Map<String, String> entries = new LinkedHashMap<>();
-        if (env != null) {
-            env.forEach((key, value) -> entries.put(key == null ? INVALID_STRING : key,
+        if (input != null) {
+            input.forEach((key, value) -> entries.put(key == null ? INVALID_STRING : key,
                     value == null ? INVALID_STRING : value));
         }
-        env = Map.copyOf(entries);
+        return Map.copyOf(entries);
     }
 
     public static class WholeNumberDeserializer extends JsonDeserializer<Integer> {
@@ -65,19 +85,9 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
             parser.skipChildren();
             return 0;
         }
-
-        @Override
-        public Integer getNullValue(DeserializationContext context) {
-            return 0;
-        }
     }
 
-    public static final class PortDeserializer extends WholeNumberDeserializer {
-        @Override
-        public Integer getNullValue(DeserializationContext context) {
-            return null;
-        }
-    }
+    public static final class PortDeserializer extends WholeNumberDeserializer { }
 
     /** Rejects non-string JSON tokens without coercing them into strings. */
     public static final class StrictStringDeserializer extends JsonDeserializer<String> {

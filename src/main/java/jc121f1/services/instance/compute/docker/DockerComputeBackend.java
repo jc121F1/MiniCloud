@@ -41,6 +41,7 @@ import java.net.ServerSocket;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -200,12 +201,14 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             HostConfig host = HostConfig.newHostConfig()
                     .withNanoCPUs(1_000_000_000L * instance.cpu())
                     .withMemory(instance.memoryInBytes());
+            Map<String, String> labels = new HashMap<>();
+            labels.put(INSTANCE_LABEL_KEY, instance.id());
+            instance.tags().forEach((key, value) -> labels.put("minicloud.tag." + key, value));
             CreateContainerCmd createCommand = dockerClient
                     .createContainerCmd(pin == null ? Instance.LEGACY_IMAGE : pin)
                     .withHostConfig(host)
                     .withName(containerName)
-                    .withLabels(Map.of(
-                            INSTANCE_LABEL_KEY, instance.id()));
+                    .withLabels(labels);
 
             if (instance.containerPort() != null) {
                 ExposedPort target = ExposedPort.tcp(instance.containerPort());

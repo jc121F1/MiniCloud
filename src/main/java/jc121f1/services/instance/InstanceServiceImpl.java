@@ -290,6 +290,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         requireOpen();
         authorizationService.authorize(caller, InstanceAction.CREATE, accountResource(caller.accountId()));
         validateRequest(request);
+        if (request.instanceType() != null && (request.cpu() != null || request.memory() != null)) {
+            throw new ValidationException("Choose instanceType or explicit cpu and memory",
+                    List.of(new jc121f1.common.validation.FieldViolation("instanceType", "conflict")));
+        }
         if (request.clientToken() == null) {
             return createNewInstance(caller, request, null);
         }
@@ -366,8 +370,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     private Instance matchClientTokenHolder(Instance holder, CreateInstanceRequest request) {
         if (!Objects.equals(holder.name(), request.name())
-                || holder.cpu() != request.cpu()
-                || holder.memory() != request.memory()
+                || !Objects.equals(holder.instanceType(), request.instanceType())
+                || (request.instanceType() == null && (holder.cpu() != request.cpu() || holder.memory() != request.memory()))
+                || !holder.tags().equals(request.tags())
                 || !Objects.equals(holder.command(), request.command())
                 || !holder.args().equals(request.args())
                 || !holder.env().equals(request.env())
@@ -395,6 +400,7 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             CreateInstanceRequest request,
             String clientToken
     ) {
+        request = LaunchValidation.resolveSize(request);
         LaunchValidation.check(request);
         String image = images.select(request.image());
         if (computeBackend instanceof DockerComputeBackend docker) {
@@ -422,6 +428,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 .command(request.command())
                 .args(request.args())
                 .env(request.env())
+                .instanceType(request.instanceType())
+                .tags(request.tags())
                 .containerPort(request.containerPort())
                 .hostPort(request.hostPort())
                 .assignedHostPort(assignedPort)
