@@ -1,0 +1,147 @@
+name: MC-035 cold host attempt
+on:
+  push:
+    branches: [codex/mc035-isolated-run]
+    paths: [.github/workflows/mc035-cold.yml]
+permissions: {}
+jobs:
+  cold:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    env:
+      PIN: ttl.sh/mc035-b2c84376-614b-4da7-84d9-0662df87005e@sha256:01f2ec6a9233bcbd8d67f1f32dfbc7cc8aeb9bf470d70b93756f2ecb0eba271b
+      CONFIG: sha256:68d560fa4c99d9af0dd2a361bf84fb9ea3bb3ec7752752f1d217b789693e9450
+    steps:
+      - name: Check empty host before fetching the candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 1250 python3 -u - <<'PYTHON'
+          import os, sys, json, socket, time, tempfile, secrets, subprocess as sp, pathlib, platform, shutil, threading
+          P = pathlib.Path
+          pin = os.environ["PIN"]
+          config = os.environ["CONFIG"]
+          rev = "3943b41b53870ee8d5a80e574dd21f1410c980fa"
+          home = P.home()/".local/share/minicloud-dev"
+          def output(*args):
+              return sp.check_output(args,text=True).strip()
+          def docker(*args):
+              return output("docker",*args)
+          print("HOST", platform.machine(),platform.freedesktop_os_release()["PRETTY_NAME"],os.cpu_count(),
+                open("/proc/meminfo").readline().strip(),shutil.disk_usage(".").free,docker("version","--format","{{.Server.Version}}"))
+          assert platform.machine()=="x86_64" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          images=docker("image","ls","--all","--quiet","--no-trunc")
+          cache=json.loads(docker("system","df","--format","{{json .}}").splitlines()[-1])
+          cold=dict(images=images.splitlines(),containers=len(docker("ps","-aq").splitlines()),
+                    volumes=len(docker("volume","ls","-q").splitlines()),workspace=len(list(P.cwd().iterdir())),
+                    metadata=home.exists(),gradle=(P.home()/".gradle/caches").exists(),
+                    buildcache=int(cache["TotalCount"]) if cache["Type"]=="Build Cache" else -1)
+          print("BEFORE",json.dumps(cold))
+          assert not any(cold.values()), "warm or unverifiable host"
+          t=time.monotonic_ns()
+          wall=time.time_ns()
+          def ms(): return (time.monotonic_ns()-t)//1000000
+          def mark(label,*details): print("RECEIPT",ms(),label,*details,flush=True)
+          mark("clock-start",rev)
+          sp.run(["git","init","-q"],check=True)
+          sp.run(["git","fetch","--quiet","--depth=1","https://github.com/jc121F1/MiniCloud.git",rev],check=True)
+          sp.run(["git","checkout","-q","--detach","FETCH_HEAD"],check=True)
+          assert output("git","rev-parse","HEAD")==rev
+          mark("fetched")
+          sys.path.insert(0,str(P.cwd()/"client"))
+          import trial as helpers
+          work=P(tempfile.mkdtemp())
+          mail="owner@example.invalid"
+          pwd=secrets.token_urlsafe(32)
+          missing=pin.split("@")[0]+"@sha256:"+"0"*64
+          def install(email):
+              proc=sp.Popen(["python3","-u","install/setup.py","--allow-image",pin,"--allow-image",missing],
+                            stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.STDOUT)
+              buf=b""
+              while True:
+                  ch=proc.stdout.read(1)
+                  if not ch: break
+                  buf=(buf+ch)[-512:]
+                  if buf.endswith(b"Owner email: "):
+                      mark("installed")
+                      break
+                  if buf.endswith(b"Starting metadata and control services...\n"): mark("control-built")
+              out=proc.communicate((email+"\n"+pwd+"\n").encode())[0]
+              mark("setup-exit",proc.returncode)
+              return proc.returncode, b"Owner verified, instances accessible." in out, b"Conflict" in out
+          def client(*args,url=None):
+              env=dict(os.environ,MINICLOUD_EMAIL=mail,MINICLOUD_PASSWORD=pwd)
+              if url: env["MINICLOUD_API_URL"]=url
+              r=sp.run(["python3","-B","client/minicloud.py",*args],capture_output=True,env=env)
+              a=json.loads(r.stdout)
+              mark("client",args[0],r.returncode,a.get("error"),a.get("requestId"))
+              return r.returncode,a
+          def spec(name,**kw):
+              p=work/name
+              p.write_text(json.dumps(dict(dict(name=name,cpu=1,memory=64,containerPort=8080,image=pin),**kw)))
+              return p,"--state",work/(name+".state")
+          def verify(args,report):
+              row=report["instance"]
+              port=row["assignedHostPort"]
+              assert report["ready"] and row["readiness"]=="READY" and row["hostAddress"]=="127.0.0.1"
+              assert row["imageDigest"]==config and docker("image","inspect","-f","{{.Id}}",pin)==config
+              mark("ready",row["id"],port,config)
+              rc,status=client("status",*args[1:])
+              assert rc==0 and status["instanceId"]==report["instanceId"] and status["instance"]["assignedHostPort"]==port
+              body=output("curl","--noproxy","*","--max-time","5","-fsS","-w","%{http_code}",f"http://127.0.0.1:{port}/")
+              assert body=="mc035-http-v1\n200"
+              mark("http_verified",200,"mc035-http-v1")
+              rc,logs=client("logs",*args[1:],"--tail","50")
+              assert rc==0 and logs["instanceId"]==report["instanceId"] and any(e["message"]=="mc035-http-v1" for e in logs["diagnostics"]["entries"])
+              mark("log_verified","mc035-http-v1")
+              return port
+          def clean(args,port):
+              assert client("delete",*args[1:])[0]==0
+              mark("deleted")
+              assert helpers.port_free(port) and not helpers.containers()
+              mark("port_released",port)
+          try:
+              mark("setup-start")
+              assert install(mail)[:2]==(0,True)
+              mark("signed_in")
+              app=spec("atlas")
+              mark("deploy-start")
+              rc,result=client("deploy",*app)
+              assert rc==0
+              clean(app,verify(app,result))
+              mark("timed-end")
+              assert ms()<900000
+              mark("separate-faults")
+              assert install("other@example.invalid")== (1,False,True) and install(mail)[:2]==(0,True)
+              mark("owner-reclaim-rejected-and-resumed")
+              app=spec("recover")
+              with helpers.LossyProxy() as proxy:
+                  rc,err=client("deploy",*app,"--timeout","0",url=proxy.url)
+                  for _ in range(120):
+                      if proxy.dropped: break
+                      time.sleep(.5)
+                  assert rc==6 and err["outcomeUnknown"] and proxy.dropped==200
+                  mark("lost-create-response",proxy.dropped)
+                  ids=helpers.containers()
+                  assert len(ids)==1
+                  helpers.restart_control()
+                  os.environ["MINICLOUD_API_URL"]=proxy.url
+                  rc,replay=client("deploy",*app,url=proxy.url)
+                  assert rc==0 and helpers.containers()==ids
+                  port=verify(app,replay)
+                  mark("recovered-one")
+                  for name,opts in [("occupied",dict(hostPort=port)),("unavailable",dict(image=missing)),
+                                    ("blocked",dict(image=missing[:-1]+"1")),("exits",dict(command="/bin/sh",args=["-c","echo ended >&2; exit 17"]))]:
+                      case=spec(name,**opts)
+                      code,a=client("deploy",*case)
+                      diag=a.get("diagnostics",{})
+                      fields=[f["code"] for f in a.get("fields",[])]
+                      mark(name,code,fields,diag.get("outcome"),diag.get("exitCode"))
+                      assert client("delete",*case[1:])[0]==0
+                      assert (code,fields)==(7,{"occupied":[],"blocked":["not_allowed"],"unavailable":["unavailable"]}.get(name)) if name!="exits" else (code,diag.get("outcome"),diag.get("exitCode"))==(4,"EXITED",17)
+                  clean(app,port)
+          finally:
+              for line in docker("events","--since",str(wall//1000000000),"--until",str(int(time.time())+1),"--filter","type=image","--filter","event=pull","--format","{{json .}}").splitlines():
+                  e=json.loads(line)
+                  print("PULL-END-ms",(e["timeNano"]-wall)//1000000,e["Actor"]["ID"])
+          PYTHON
