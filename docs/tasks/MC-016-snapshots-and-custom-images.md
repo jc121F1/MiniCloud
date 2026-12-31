@@ -8,7 +8,7 @@ assigned_to: coordinator
 ecosystem: Codex
 approval_record: "2026-12-31 Jack approved MC-016 development at 09:45 ET for single-host snapshots, restore and custom images."
 depends_on: [MC-007, MC-013]
-files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/services/authz/AuthorizationRules.java, src/main/java/jc121f1/wbs/services/**, src/test/java/jc121f1/mc016/**, docs/recovery.md]
+files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/services/authz/AuthorizationRules.java, src/main/java/jc121f1/wbs/services/**, src/test/java/jc121f1/mc016/**, src/test/java/jc121f1/service/authz/ActionRegistryTest.java, docs/recovery.md]
 branch: codex/mc016
 base_commit: bba2f929fb43622a5dc59d739b69afc0b21c19d3
 worktree: /workspace/mc016

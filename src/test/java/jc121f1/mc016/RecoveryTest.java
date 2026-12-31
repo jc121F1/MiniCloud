@@ -5,6 +5,13 @@ import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.authz.ActionDescriptor;
 import jc121f1.runtime.RuntimeResources;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.instance.InstanceServiceImpl;
+import jc121f1.services.instance.compute.docker.DockerComputeBackend;
+import jc121f1.services.instance.events.EventBus;
+import jc121f1.services.instance.store.InstanceStore;
+import jc121f1.services.volume.DockerImages;
 import jc121f1.services.authz.AuthorizationRules;
 import jc121f1.services.authz.AuthorizationService;
 import jc121f1.services.instance.exceptions.ConflictException;
@@ -18,6 +25,9 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.mockito.Mockito;
 
 import java.util.UUID;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,6 +35,45 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RecoveryTest {
     private static AuthenticatedSession owner() {
         return new AuthenticatedSession("a-" + UUID.randomUUID(), "u-test", Session.SubjectType.USER);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "DynamoDbLocalAvailable", matches = "True")
+    void foreignLookupCannotLockOwnedSource() throws Exception {
+        try (var resources = new RuntimeResources()) {
+            var auth = Mockito.mock(AuthorizationService.class);
+            var catalog = new AttachmentCatalog(ServiceModule.dynamoDbAsyncClient(resources),
+                    Mockito.mock(VolumeBackend.class), auth);
+            var local = owner();
+            var foreign = owner();
+            String source = "i-" + UUID.randomUUID();
+            var row = Instance.builder().id(source).accountId(local.accountId()).state(InstanceState.STOPPED).build();
+            var store = Mockito.mock(InstanceStore.class);
+            var docker = Mockito.mock(DockerComputeBackend.class);
+            var images = Mockito.mock(DockerImages.class);
+            Mockito.when(docker.customImages()).thenReturn(images);
+            Mockito.when(images.capture(Mockito.eq(row), Mockito.anyString())).thenReturn("sha256:" + "a".repeat(64));
+            var pending = new CompletableFuture<Optional<Instance>>();
+            var entered = new CompletableFuture<Void>();
+            Mockito.when(store.get(source, true)).thenAnswer(call -> {
+                entered.complete(null);
+                return pending;
+            }).thenReturn(CompletableFuture.completedFuture(Optional.of(row)));
+            try (var service = new InstanceServiceImpl(ServiceModule.clock(), docker, Mockito.mock(EventBus.class),
+                    store, auth, java.time.Duration.ofSeconds(60), java.time.Duration.ofSeconds(5), catalog, null)) {
+                var denied = CompletableFuture.supplyAsync(() -> service.captureImage(foreign, source, "deny"));
+                try {
+                    entered.get(10, TimeUnit.SECONDS);
+                    var image = service.captureImage(local, source, "mine");
+                    catalog.delete(local, Kind.IMAGE, image.id(), images::delete);
+                } finally {
+                    pending.complete(Optional.of(row));
+                }
+                assertThatThrownBy(denied::join).hasRootCauseInstanceOf(ResourceNotFoundException.class);
+                assertThat(catalog.storage(foreign).reservedBytes()).isZero();
+                Mockito.verify(store, Mockito.times(3)).get(source, true);
+            }
+        }
     }
 
     @Test
