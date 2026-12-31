@@ -20,8 +20,8 @@ public final class StoreInitializer {
     @Inject
     public StoreInitializer(DynamoDbUserStore users, DynamoDbAccountStore accounts,
                             DynamoDbCredentialStore credentials, DynamoDbSessionStore sessions,
-                            DynamoDbPolicyStore policies) {
-        stores = List.of(users, accounts, credentials, sessions, policies);
+                            DynamoDbPolicyStore policies, jc121f1.services.auth.store.nosql.DynamoDbKeyPairStore keys) {
+        stores = List.of(users, accounts, credentials, sessions, policies, keys);
     }
 
     public synchronized void initialize() {

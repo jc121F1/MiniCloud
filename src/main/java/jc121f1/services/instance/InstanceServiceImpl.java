@@ -41,6 +41,8 @@ import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import jc121f1.services.volume.AttachmentCatalog;
+import jc121f1.services.auth.KeyPairService;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -57,6 +59,8 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public static final Duration DEFAULT_SHUTDOWN_DRAIN_DEADLINE = Duration.ofSeconds(5);
     private final ImagePolicy images = ImagePolicy.configured();
     private final Clock clock;
+    private final AttachmentCatalog attachments;
+    private final KeyPairService keyPairs;
     private final Duration startupDeadline;
     private final Duration shutdownDrainDeadline;
 
@@ -98,6 +102,17 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     public InstanceServiceImpl(Clock clock, ComputeBackend computeBackend, EventBus eventBus,
                                InstanceStore instanceStore, AuthorizationService authorizationService,
                                Duration startupDeadline, Duration shutdownDrainDeadline) {
+        this(clock, computeBackend, eventBus, instanceStore, authorizationService, startupDeadline,
+                shutdownDrainDeadline, null, null);
+    }
+
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP2", justification = "Shared service dependencies")
+    public InstanceServiceImpl(Clock clock, ComputeBackend computeBackend, EventBus eventBus,
+                               InstanceStore instanceStore, AuthorizationService authorizationService,
+                               Duration startupDeadline, Duration shutdownDrainDeadline,
+                               AttachmentCatalog attachments, KeyPairService keyPairs) {
+        this.attachments = attachments;
+        this.keyPairs = keyPairs;
         if (Objects.requireNonNull(startupDeadline, "startupDeadline").isZero()
                 || startupDeadline.isNegative()) {
             throw new IllegalArgumentException("Startup deadline must be positive");
@@ -372,6 +387,10 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
         if (!Objects.equals(holder.name(), request.name())
                 || !Objects.equals(holder.instanceType(), request.instanceType())
                 || (request.instanceType() == null && (holder.cpu() != request.cpu() || holder.memory() != request.memory()))
+                || !Objects.equals(holder.volumeId(), request.volumeId())
+                || !Objects.equals(holder.mountPath(), request.mountPath())
+                || !Objects.equals(holder.networkId(), request.networkId())
+                || !Objects.equals(holder.keyPairId(), request.keyPairId())
                 || !holder.tags().equals(request.tags())
                 || !Objects.equals(holder.command(), request.command())
                 || !holder.args().equals(request.args())
@@ -402,6 +421,32 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     ) {
         request = LaunchValidation.resolveSize(request);
         LaunchValidation.check(request);
+        String publicKey = null;
+        if (request.volumeId() != null || request.mountPath() != null || request.networkId() != null
+                || request.keyPairId() != null) {
+            if (attachments == null || !(computeBackend instanceof DockerComputeBackend)) {
+                throw new ValidationException("Launch attachments unavailable");
+            }
+            if (request.volumeId() != null || request.mountPath() != null) {
+                if (request.volumeId() == null || request.mountPath() == null
+                        || !request.mountPath().matches("/(data|mnt|srv)(/[A-Za-z0-9_-]{1,64}){0,4}")) {
+                    throw new ValidationException("Specify a volumeId and a safe mountPath under /data, /mnt or /srv");
+                }
+                attachments.authorizeUse(caller, AttachmentCatalog.Kind.VOLUME, request.volumeId());
+            }
+            if (request.networkId() != null) {
+                if (request.containerPort() != null || request.hostPort() != null) {
+                    throw new ValidationException("Private networks do not support published ports");
+                }
+                attachments.authorizeUse(caller, AttachmentCatalog.Kind.NETWORK, request.networkId());
+            }
+            if (request.keyPairId() != null) {
+                if (request.env().containsKey("MINICLOUD_PUBLIC_KEY")) {
+                    throw new ValidationException("MINICLOUD_PUBLIC_KEY is reserved");
+                }
+                publicKey = keyPairs.publicKeyForLaunch(caller, request.keyPairId());
+            }
+        }
         String image = images.select(request.image());
         if (computeBackend instanceof DockerComputeBackend docker) {
             docker.validateLimits(request.cpu(), request.memory());
@@ -430,6 +475,12 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 .env(request.env())
                 .instanceType(request.instanceType())
                 .tags(request.tags())
+                .launchPublicKey(publicKey)
+                .volumeId(request.volumeId())
+                .mountPath(request.mountPath())
+                .networkId(request.networkId())
+                .keyPairId(request.keyPairId())
+
                 .containerPort(request.containerPort())
                 .hostPort(request.hostPort())
                 .assignedHostPort(assignedPort)

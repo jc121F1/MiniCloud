@@ -27,6 +27,7 @@ public interface InstanceWebServiceComponent extends WebServiceComponent, Instan
     ComputeBackend computeBackend();
 
     DockerClient dockerClient();
+    jc121f1.services.volume.AttachmentCatalog catalog();
 
     InstanceStore instanceStore();
 

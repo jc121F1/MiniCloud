@@ -225,8 +225,20 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
             if (!instance.args().isEmpty()) {
                 createCommand.withCmd(instance.args());
             }
-            if (!instance.env().isEmpty()) {
-                createCommand.withEnv(instance.env().entrySet().stream()
+            if (instance.volumeId() != null) {
+                host.withBinds(new jc121f1.services.volume.DockerVolumes(dockerClient)
+                        .mount(instance.volumeId(), instance.mountPath()));
+            }
+            if (instance.networkId() != null) {
+                host.withNetworkMode(new jc121f1.services.network.PrivateNetworks(dockerClient)
+                        .ensureBridge(instance.networkId(), instance.id()));
+            }
+            if (!instance.env().isEmpty() || instance.launchPublicKey() != null) {
+                var environment = new java.util.HashMap<>(instance.env());
+                if (instance.launchPublicKey() != null) {
+                    environment.put("MINICLOUD_PUBLIC_KEY", instance.launchPublicKey());
+                }
+                createCommand.withEnv(environment.entrySet().stream()
                         .map(entry -> entry.getKey() + "=" + entry.getValue()).toList());
             }
 
@@ -577,6 +589,15 @@ public class DockerComputeBackend implements ComputeBackend, ImageResolver, Port
     @Override
     public CompletableFuture<Void> delete(Instance instance) {
         requireOpen();
+        var deletion = removeWorkload(instance);
+        if (instance.networkId() == null) {
+            return deletion;
+        }
+        return deletion.thenRunAsync(() -> new jc121f1.services.network.PrivateNetworks(dockerClient)
+                .removeBridge(instance.networkId(), instance.id()), computeExecutor);
+    }
+
+    private CompletableFuture<Void> removeWorkload(Instance instance) {
         DockerContainer container = instanceToContainer.get(instance.id());
         if (container == null) {
             return CompletableFuture.completedFuture(null);

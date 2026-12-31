@@ -20,7 +20,9 @@ class StoreInitializerTest {
     private final DynamoDbCredentialStore credentials = Mockito.mock(DynamoDbCredentialStore.class);
     private final DynamoDbSessionStore sessions = Mockito.mock(DynamoDbSessionStore.class);
     private final DynamoDbPolicyStore policies = Mockito.mock(DynamoDbPolicyStore.class);
-    private final StoreInitializer initializer = new StoreInitializer(users, accounts, credentials, sessions, policies);
+    private final jc121f1.services.auth.store.nosql.DynamoDbKeyPairStore keys =
+            Mockito.mock(jc121f1.services.auth.store.nosql.DynamoDbKeyPairStore.class);
+    private final StoreInitializer initializer = new StoreInitializer(users, accounts, credentials, sessions, policies, keys);
 
     @Test
     void constructorsDoNotAccessDynamoDb() {
@@ -39,12 +41,13 @@ class StoreInitializerTest {
         successfulStores();
         initializer.initialize();
         initializer.initialize();
-        InOrder order = Mockito.inOrder(users, accounts, credentials, sessions, policies);
+        InOrder order = Mockito.inOrder(users, accounts, credentials, sessions, policies, keys);
         order.verify(users).initialize();
         order.verify(accounts).initialize();
         order.verify(credentials).initialize();
         order.verify(sessions).initialize();
         order.verify(policies).initialize();
+        order.verify(keys).initialize();
         order.verifyNoMoreInteractions();
     }
 
@@ -58,6 +61,7 @@ class StoreInitializerTest {
     }
 
     private void successfulStores() {
+        Mockito.when(keys.initialize()).thenReturn(CompletableFuture.completedFuture(null));
         Mockito.when(users.initialize()).thenReturn(CompletableFuture.completedFuture(null));
         Mockito.when(accounts.initialize()).thenReturn(CompletableFuture.completedFuture(null));
         Mockito.when(credentials.initialize()).thenReturn(CompletableFuture.completedFuture(null));

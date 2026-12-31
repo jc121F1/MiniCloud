@@ -29,17 +29,23 @@ import java.time.temporal.ChronoUnit;
 
 @Module
 public abstract class InstanceServiceModule {
+    @Provides
+    public static jc121f1.services.volume.VolumeBackend volumes(DockerClient docker) {
+        return new jc121f1.services.volume.DockerVolumes(docker);
+    }
+
     @Binds
     @Singleton
     public abstract InstanceService instanceService(InstanceServiceImpl instanceService);
 
     @Provides @Singleton
     public static InstanceServiceImpl managedInstanceService(Clock clock, ComputeBackend backend,
-            EventBus events, InstanceStore store, AuthorizationService authorization, RuntimeResources resources) {
+            EventBus events, InstanceStore store, AuthorizationService authorization, RuntimeResources resources,
+            jc121f1.services.volume.AttachmentCatalog catalog, jc121f1.services.auth.KeyPairService keys) {
         Duration startupDeadline = Duration.ofSeconds(Long.getLong("minicloud.instance.startup-deadline-seconds", 120L));
         Duration shutdownDrainDeadline = Duration.ofSeconds(Long.getLong("minicloud.instance.shutdown-drain-seconds", 5L));
         return resources.own(new InstanceServiceImpl(clock, backend, events, store, authorization,
-                        startupDeadline, shutdownDrainDeadline),
+                        startupDeadline, shutdownDrainDeadline, catalog, keys),
                 RuntimeResources.Phase.BACKEND);
     }
 

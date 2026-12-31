@@ -44,14 +44,18 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
                                     @JsonDeserialize(using = StrictStringDeserializer.class)
                                     String instanceType,
                                     @JsonDeserialize(contentUsing = StrictStringDeserializer.class)
-                                    Map<String, String> tags) {
+                                    Map<String, String> tags,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class) String volumeId,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class) String mountPath,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class) String networkId,
+                                    @JsonDeserialize(using = StrictStringDeserializer.class) String keyPairId) {
 
     private static final String INVALID_STRING = "\u0000";
 
     /** Existing callers using explicit limits may omit type and tags. */
     public CreateInstanceRequest(String name, int cpu, int memory, String clientToken, String image, String command,
                                  List<String> args, Map<String, String> env, Integer containerPort, Integer hostPort) {
-        this(name, cpu, memory, clientToken, image, command, args, env, containerPort, hostPort, null, Map.of());
+        this(name, cpu, memory, clientToken, image, command, args, env, containerPort, hostPort, null, Map.of(), null, null, null, null);
     }
 
     public CreateInstanceRequest {
