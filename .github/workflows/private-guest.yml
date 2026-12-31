@@ -164,6 +164,20 @@ jobs:
           def denied():
               assert probe(b,host) is None and probe(b,ip) is None and probe(c,ip) is None
               assert probe(c,host)==expected
+              global token
+              prior=token
+              token=t.login(t.FOREIGN)['token']
+              try:
+                  second=api('POST','networks')['id']
+                  outsider=api('POST','instances',dict(name='outsider',networkId=second,cpu=1,memory=64,image=pin,command='/bin/sleep',args=['900']))['id']
+                  wait(outsider,'RUNNING')
+                  assert probe(outsider,ip) is None and probe(outsider,host) is None
+                  drop('instances/'+outsider)
+                  drop('networks/'+second)
+                  counts(0)
+                  print('other account workload refused on direct address and relay')
+              finally:
+                  token=prior
               print('direct access and ungranted workload denied, granted client read',expected)
           permissions()
           db,c,b,ip,path=endpoints(vol)
@@ -224,6 +238,7 @@ jobs:
           db,c,b,ip,path=endpoints(restored,c,b)
           assert db!=oldid
           assert probe(c,oldhost) is None
+          print('FAIL continuity: same client cannot use original relay before manual grant')
           host=api('POST',path)['host']
           print('same API name, changed relay',oldhost!=host,'old DNS works after grant',probe(c,oldhost)==expected)
           denied()
@@ -237,6 +252,12 @@ jobs:
           assert [x['id'] for x in api('GET','volumes')]==[restored]
           assert api('POST','restores/'+snap+'/new')['id']==restored
           denied()
+          def matching(args,prefix):
+              return {x for x in t.docker(*args).splitlines() if x.startswith(prefix)}
+          assert matching(['ps','-a','--format','{{.Names}}'],('MiniCloud-','mc-rule-'))=={'MiniCloud-'+x for x in (db,c,b)}|{host}
+          assert matching(['network','ls','--format','{{.Name}}'],'mc-private-')=={'mc-private-'+x for x in (db,c,b)}
+          assert matching(['volume','ls','-q'],'MiniCloud-')=={'MiniCloud-'+x for x in (snap,restored)}
+          print('post-restart exact Docker inventory matched 3 workloads, 1 relay, 3 bridges and 2 volumes')
           for i in (db,c,b): drop('instances/'+i)
           drop(network)
           drop('volumes/'+restored)
