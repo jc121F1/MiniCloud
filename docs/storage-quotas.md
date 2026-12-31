@@ -15,3 +15,5 @@ Only after qualification set `-Dminicloud.storage.qualified=true` on the control
 ## Upgrade boundary
 
 Stop previous writers first. Do not run mixed versions. A reservation counter shares the attachment table and transaction with each bounded volume insert or final removal. Existing unbounded rows are reported separately. They block new allocations in that account and cannot be newly attached. Existing workloads and their data are untouched and remain outside hard-limit coverage. Back up and migrate legacy data before explicitly removing old volumes. No automatic conversion, host changes or rollback to non-accounting writers.
+
+The [Docker local volume driver](https://github.com/moby/moby/blob/master/daemon/volume/local/local_unix.go) validates the size option and applies the quota at mount. Its [project quota implementation](https://github.com/moby/moby/blob/master/daemon/internal/quota/projectquota.go) checks the backing filesystem. Successful volume creation alone is insufficient evidence of enforcement.

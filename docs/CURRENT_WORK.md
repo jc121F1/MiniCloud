@@ -1,6 +1,6 @@
 # Current work
 
-Task cards are authoritative; this index is a navigation aid. Next available ID: `MC-037`.
+Task cards are authoritative; this index is a navigation aid. Next available ID: `MC-038`.
 
 | Card | Status | Priority | Assignment | Outcome |
 | --- | --- | --- | --- | --- |
