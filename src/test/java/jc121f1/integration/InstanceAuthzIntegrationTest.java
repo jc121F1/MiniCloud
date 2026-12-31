@@ -399,7 +399,13 @@ class InstanceAuthzIntegrationTest {
                 "instance:Describe", resource(FIRST)));
         var denied = send("GET", path, "", "member-token");
         checkError(denied, 403, false);
-        Assertions.assertThat(denied.body()).doesNotContain("log-marker", "EXITED", "17");
+        // A random request UUID can contain "17". Require the entire public denial envelope instead.
+        var mapper = new ObjectMapper();
+        var expected = mapper.createObjectNode().put("statusCode", 403).put("message", "Access denied")
+                .put("requestId", java.util.UUID.fromString(requestId(denied)).toString())
+                .put("outcomeUnknown", false).put("recovery", "Check permissions with the account owner.");
+        expected.putArray("fields");
+        Assertions.assertThat(mapper.readTree(denied.body())).isEqualTo(expected);
         checkError(send("GET", "/v1/instances/" + FOREIGN.id() + "/diagnostics", "", "owner-token"), 403, false);
         for (String query : List.of("tail=0", "tail=1001", "tail=x", "tail=1&tail=2", "since=yesterday",
                 "since=1969-12-31T23:59:59Z", "since=2100-01-01T00:00:00Z")) {
