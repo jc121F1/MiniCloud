@@ -1,0 +1,41 @@
+name: MC-035 anonymous fixture verification
+on:
+  push:
+    branches: [codex/mc035-isolated-run]
+    paths: [.github/workflows/mc035-verify.yml]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      PIN: ttl.sh/mc035-b2c84376-614b-4da7-84d9-0662df87005e@sha256:01f2ec6a9233bcbd8d67f1f32dfbc7cc8aeb9bf470d70b93756f2ecb0eba271b
+      CONFIG: sha256:68d560fa4c99d9af0dd2a361bf84fb9ea3bb3ec7752752f1d217b789693e9450
+    steps:
+      - name: Verify anonymous public fixture off the trial host
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG=$(mktemp -d)
+          repo=${PIN%@*}
+          digest=${PIN#*@}
+          curl -fsSL -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' "https://ttl.sh/v2/${repo#ttl.sh/}/manifests/$digest" > manifest.json
+          echo "${digest#sha256:}  manifest.json" | sha256sum -c -
+          test "$(jq -r .config.digest manifest.json)" = "$CONFIG"
+          docker pull --platform linux/amd64 "$PIN"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}} {{.Id}}' "$PIN")" = "linux/amd64 $CONFIG"
+          id=$(docker run --pull=never -d --read-only --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1::8080 "$PIN")
+          trap 'docker rm -f "$id" >/dev/null' EXIT
+          for i in {1..20}; do
+            health=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+            if [[ $health == healthy ]]; then break; fi
+            sleep 1
+          done
+          [[ $health == healthy ]]
+          addr=$(docker port "$id" 8080/tcp)
+          [[ $addr == 127.0.0.1:* ]]
+          printf 'mc035-http-v1\n' >expected
+          test "$(curl --noproxy '*' -fsS --max-time 5 -o body -w '%{http_code}' "http://$addr/")" = 200
+          cmp expected body
+          docker logs "$id" | cmp - expected
+          echo "Healthy linux/amd64 $CONFIG HTTP 200 and stdout matched mc035-http-v1"
