@@ -52,7 +52,7 @@ jobs:
           findmnt -n -o OPTIONS /var/lib/docker | grep -qw prjquota
           mkdir /root/storage-test
           cd /root/storage-test
-          rev=83a8542db56c3657e245a604f247d285e822ad5c
+          rev=b84b74ee7d3ab4e2db664d0ddd64c784cccfb3d6
           git init -q
           git fetch --depth=1 -q https://github.com/jc121F1/MiniCloud.git "$rev"
           git checkout -q --detach FETCH_HEAD
@@ -220,7 +220,9 @@ jobs:
           shutil.copytree(backup,home)
           sp.run(['systemctl','restart','docker'],check=True)
           token=start()
-          assert t.api(7071,'POST','/users/login',sentinel)[0] in (400,401,403,404)
+          code,_=t.api(7071,'POST','/users/login',sentinel)
+          print('post-backup sentinel login after rollback',code)
+          assert code==401
           foreign=t.login(t.FOREIGN)['token']
           permissions()
           retained()
