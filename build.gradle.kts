@@ -38,12 +38,12 @@ checkstyle {
 
 val mockitoAgent = configurations.create("mockitoAgent")
 dependencies {
-    val openapi = "7.2.3"
+    val javalinVersion = "7.2.4"
 
-    implementation("io.javalin:javalin:7.2.3")
-    implementation("io.javalin.community.openapi:javalin-openapi-plugin:${openapi}")
-    implementation("io.javalin.community.openapi:javalin-swagger-plugin:${openapi}")
-    implementation("io.javalin.community.openapi:javalin-redoc-plugin:${openapi}")
+    implementation("io.javalin:javalin:$javalinVersion")
+    implementation("io.javalin.community.openapi:javalin-openapi-plugin:$javalinVersion")
+    implementation("io.javalin.community.openapi:javalin-swagger-plugin:$javalinVersion")
+    implementation("io.javalin.community.openapi:javalin-redoc-plugin:$javalinVersion")
     implementation("jakarta.validation:jakarta.validation-api:3.1.1")
     implementation("org.hibernate.validator:hibernate-validator:9.1.4.Final")
     runtimeOnly("org.glassfish.expressly:expressly:6.0.0")
@@ -66,12 +66,12 @@ dependencies {
     testImplementation("org.assertj:assertj-core:3.27.7")
     testImplementation("org.mockito:mockito-junit-jupiter:5.24.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-    testImplementation("io.javalin:javalin-testtools:7.2.3")
+    testImplementation("io.javalin:javalin-testtools:$javalinVersion")
     testImplementation("org.awaitility:awaitility:4.4.0")
     mockitoAgent("org.mockito:mockito-core:5.24.0")  { isTransitive = false }
 
     annotationProcessor("com.google.dagger:dagger-compiler:2.60.1")
-    annotationProcessor("io.javalin.community.openapi:openapi-annotation-processor:$openapi")
+    annotationProcessor("io.javalin.community.openapi:openapi-annotation-processor:$javalinVersion")
     testAnnotationProcessor("com.google.dagger:dagger-compiler:2.60.1")
 }
 tasks {
