@@ -7,7 +7,7 @@ jobs:
   storage:
     if: github.repository == 'jc121F1/MiniCloud' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    timeout-minutes: 14
     steps:
       - name: Check project quotas in a disposable KVM guest
         shell: bash
@@ -28,19 +28,18 @@ jobs:
           set -euo pipefail
           exec 3>/dev/ttyS1
           trap 'echo "GUEST_EXIT=$? line=$LINENO" >&3; sync; poweroff' EXIT
+          echo "Guest started" >&3
           test "$(systemd-detect-virt)" = kvm
           echo 'fresh KVM guest' >&3
           export DEBIAN_FRONTEND=noninteractive
           apt-get -o Acquire::Retries=2 update -qq
           apt-get -o Acquire::Retries=2 install -y -qq xfsprogs git curl
-          # Only the guest's extra blank virtual disk with the test serial.
-          disk=/dev/disk/by-id/virtio-mc037scratch
-          test -b "$disk"
-          test "$(blockdev --getsize64 "$disk")" = 17179869184
-          test -z "$(wipefs -n --noheadings "$disk")"
-          mkfs.xfs "$disk"
+          # A newly created sparse file inside this fresh guest. No attached host devices.
+          test ! -e /root/mc037.xfs
+          truncate -s 16G /root/mc037.xfs
+          mkfs.xfs -f /root/mc037.xfs
           mkdir -p /var/lib/docker /etc/docker
-          mount -o prjquota "$disk" /var/lib/docker
+          mount -o loop,prjquota /root/mc037.xfs /var/lib/docker
           findmnt -no SOURCE,FSTYPE,OPTIONS /var/lib/docker >&3
           xfs_quota -x -c state /var/lib/docker >&3
           echo '{"features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
@@ -142,13 +141,13 @@ jobs:
 
           END_GUEST
           cloud-localds seed.img user-data
-          qemu-img create -f qcow2 scratch.img 16G
           touch results
           tail -n+1 -f results &
           watch=$!
           trap 'kill "$watch" || true' EXIT
-          sudo timeout 1610 qemu-system-x86_64 -enable-kvm -cpu host -m 9500 -smp 4 -display none -no-reboot -monitor none \
+          (sleep 110; if ! grep -q 'Guest started' results; then echo 'No guest marker'; grep -Ei 'failed|kernel panic|cloud-init.*running|error' boot.log | tail -10 | cut -c1-150; fi) &
+          sudo timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -m 9500 -smp 4 -display none -no-reboot -monitor none \
             -nic user,model=virtio-net-pci -drive file=fresh.img,if=virtio,format=qcow2 \
-            -drive file=scratch.img,if=none,id=scratch,format=qcow2 -device virtio-blk-pci,drive=scratch,serial=mc037scratch -drive file=seed.img,if=virtio,format=raw,readonly=on -serial file:boot.log -serial file:results
+            -drive file=seed.img,if=virtio,format=raw,readonly=on -serial file:boot.log -serial file:results
           sleep 2
           grep -q 'GUEST_EXIT=0' results
