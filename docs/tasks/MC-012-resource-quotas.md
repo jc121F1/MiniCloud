@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-012
-status: in_progress
+status: review
 priority: P1
 owner: coordinator
 assigned_to: coordinator
@@ -12,15 +12,15 @@ files: [docs/instance-extensions.md, src/main/java/jc121f1/model/instance/dao/In
 branch: codex/mc012-compute
 base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
 worktree: /workspace/mc012
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: c168b089de598274eef6640a7810443d28be97fc
+handoff_record: "2026-12-31 Reapplied 7820ea2 on accepted main. Java 25 focused tests passed 26/26 with DynamoDB Local including live loopback HTTP routes and mocked compute and auth."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: Revalidate admission and lifecycle accounting on accepted main.
+next_action: Review integrated candidate and full build evidence before source merge and owner acceptance.
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -57,7 +57,9 @@ Coordinator owns the paths above and a disposable loopback DynamoDB Local for te
 None.
 
 ## Handoff
-Pending.
+2026-12-31 · Java 25, DynamoDbLocalAvailable=True, isolated metadata endpoint. Ran `bash gradlew --offline test --rerun --tests 'jc121f1.mc012.*' --tests 'jc121f1.mc013.AttachmentCatalogTest' --tests '*DynamoDbInstanceStoreIdempotencyTest' --tests '*DynamoDbInstanceStoreTest'` with 26 passes and no skips. Tested admission races, legacy inventory, replay, denied starts and creates, stop and deletion accounting and account usage authorization. HTTP tests mock authentication and compute. Full build results tracked with the draft.
+
+[Compute quotas](../instance-extensions.md#account-quotas) adds GET /v1/quotas under instance:List and HTTP 409 for exhausted limits. The instance table gains reserved counter rows and an optional quotaIdle flag. Stop old writers before upgrading. Existing launch formats remain supported. Storage capacity including retained volumes remains separate.
 
 ## Integration and acceptance
 Pending.
