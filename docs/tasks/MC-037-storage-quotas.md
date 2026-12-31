@@ -20,7 +20,7 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Keep draft until supported-host write and restart qualification."
+next_action: "Review the isolated XFS result and hosted checks. Owner acceptance remains pending."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-31
@@ -47,10 +47,10 @@ Coordinator owns the paths above and disposable local test resources.
 2026-12-31 · Shared integration closed at 3894c95 after #94 merged. The coordinator reconciled src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java and docs/instance-extensions.md serially. These three paths are returned and excluded from ongoing exclusive edits. MC-012 remains in owner review.
 
 ## Blocker
-Positive disk qualification needs a Docker volume root with project quotas.
+No current blocker for the tested profile. Other hosts require independent qualification.
 
 ## Handoff
 Java 25 offline Gradle test with jc121f1.mc037.* and jc121f1.mc013.*, checkstyleMain and checkstyleTest passed. Disposable DynamoDB Local covered concurrent admission, retained reservations, restart, lost removal and legacy rows. Loopback GET /v1/storage verified usage and denial with synthetic authentication and mocked storage. Real rootless Docker rejected size=67108864 even with the test qualification flag. The [qualification script](../../scripts/check-volume-limit.sh) stopped at volume creation. No positive hard-byte claim. See [upgrade limits](../storage-quotas.md). Full build tracked in the draft.
 
 ## Integration and acceptance
-Pending.
+2026-12-31 · [Isolated XFS evidence](../storage-quotas.md#isolated-qualification-on-31-december-2026) followed the initial unsupported-host handoff. Run 52982097547 verified write refusal, retained accounting, daemon restart, replacement checksum and cleanup. The probe now checks the XFS hard limit and backing headroom alongside the error. During CI triage the coordinator corrected the diagnostics denial assertion in src/test/java/jc121f1/integration/InstanceAuthzIntegrationTest.java after reproducing a false failure from digits in a random request ID. All 25 authorization tests passed. No authorization behavior changed. Source merge and owner acceptance pending.

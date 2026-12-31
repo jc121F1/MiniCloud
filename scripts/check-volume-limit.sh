@@ -26,13 +26,25 @@ run '
         echo "Exceeded the 64 MiB limit" >&2
         exit 1
     fi
-    echo "$result" | grep -i "quota exceeded"
+    echo "$result" | grep -Ei "quota exceeded|no space left on device"
 '
 run '
     test "$(cat /probe/id)" = retained
     test "$(wc -c </probe/base)" -eq 62914560
     test "$(wc -c </probe/overflow)" -le 4194304
     if result=$(dd if=/dev/zero of=/probe/retry bs=1048576 count=8 conv=fsync 2>&1); then exit 1; fi
-    echo "$result" | grep -i "quota exceeded"
+    echo "$result" | grep -Ei "quota exceeded|no space left on device"
 '
+# XFS project exhaustion can return ENOSPC. Exclude a full backing device and verify the exact project.
+root=$(docker info -f '{{.DockerRootDir}}')
+path=$(docker volume inspect -f '{{.Mountpoint}}' "$volume")
+test "$(findmnt -no FSTYPE -T "$path")" = xfs
+project=$(xfs_io -c stat "$path" | awk '/fsxattr.projid/ {print $NF}')
+test "$project" -gt 0
+free=$(df -B1 --output=avail "$root" | tail -1)
+echo "project=$project backing-free=$free"
+test "$free" -gt 1073741824
+report=$(xfs_quota -x -c 'report -p -b -n' "$root")
+echo "$report"
+echo "$report" | awk -v id="#$project" '$1 == id && $4 == 65536 && $2 >= 61440 && $2 <= 65536 { ok=1 } END {exit !ok}'
 echo "64 MiB local volume write refusal and remount passed"
