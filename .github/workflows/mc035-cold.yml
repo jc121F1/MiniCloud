@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   cold:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 23
     env:
       PIN: ttl.sh/mc035-b2c84376-614b-4da7-84d9-0662df87005e@sha256:01f2ec6a9233bcbd8d67f1f32dfbc7cc8aeb9bf470d70b93756f2ecb0eba271b
@@ -27,6 +27,7 @@ jobs:
               return sp.check_output(args,text=True).strip()
           def docker(*args):
               return output("docker",*args)
+          print("KVM available",P("/dev/kvm").exists())
           print("HOST", platform.machine(),platform.freedesktop_os_release()["PRETTY_NAME"],os.cpu_count(),
                 open("/proc/meminfo").readline().strip(),shutil.disk_usage(".").free,docker("version","--format","{{.Server.Version}}"))
           assert platform.machine()=="x86_64" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
