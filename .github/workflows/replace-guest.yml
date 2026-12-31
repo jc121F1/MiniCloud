@@ -285,6 +285,22 @@ jobs:
           assert matching(['network','ls','--format','{{.Name}}'],'mc-private-')=={'mc-private-'+x for x in (db,c,b)}
           assert matching(['volume','ls','-q'],'MiniCloud-')=={'MiniCloud-'+x for x in (snap,restored)}
           print('post-restart exact Docker inventory matched 3 workloads, 1 relay, 3 bridges and 2 volumes')
+          for i in (db,c,b):
+              api('POST','instances/'+i+'/stop',status=202)
+              wait(i,'STOPPED')
+          stop()
+          sp.run(['systemctl','restart','docker'],check=True)
+          token=start()
+          for i in (db,c,b):
+              api('POST','instances/'+i+'/start',status=202)
+              wait(i,'RUNNING')
+          ip=api('GET',network+'/addresses/'+db)['address']
+          assert probe(c,host) is None
+          assert api('POST',bind)['host']==oldhost
+          counts(3)
+          usage(2)
+          denied()
+          print('committed relay after daemon restart failed closed, owner resumed same DNS')
           drop(path)
           assert probe(c,host) is None
           api('POST',bind,status=409)
