@@ -3,6 +3,7 @@ package jc121f1.e2e;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.model.Frame;
+import com.github.dockerjava.api.model.Statistics;
 import io.javalin.Javalin;
 import jc121f1.annotations.MiniCloudTest;
 import jc121f1.dagger.auth.AuthWebServiceComponent;
@@ -12,6 +13,7 @@ import jc121f1.dagger.instance.InstanceWebServiceComponent;
 import jc121f1.minicloud.client.ApiClient;
 import jc121f1.minicloud.client.ApiException;
 import jc121f1.minicloud.client.ApiResponse;
+import jc121f1.minicloud.client.api.DefaultApi;
 import jc121f1.minicloud.client.api.InstanceApi;
 import jc121f1.minicloud.client.api.UserApi;
 import jc121f1.minicloud.client.model.CreateInstanceRequest;
@@ -67,6 +69,7 @@ class InstanceServiceEndToEndTest {
 
     private DockerClient dockerClient;
     private InstanceApi instanceApi;
+    private DefaultApi metricsApi;
 
     @BeforeAll void beforeAll() {
         InstanceWebServiceComponent component = DaggerInstanceWebServiceComponent.create();
@@ -84,6 +87,7 @@ class InstanceServiceEndToEndTest {
         apiClient.updateBaseUri("http://localhost:" + webService.port());
         apiClient.setRequestInterceptor(request -> request.header("Authorization", "Bearer " + bearerToken));
         instanceApi = new InstanceApi(apiClient);
+        metricsApi = new DefaultApi(apiClient);
     }
 
     @AfterAll void afterAll() {
@@ -403,6 +407,60 @@ class InstanceServiceEndToEndTest {
                     System.out.println("Verified Linux cgroup v2 limits of one CPU and 32 MiB");
                 } else {
                     System.out.println("HostConfig checked. Kernel enforcement needs a cgroup v2 driver.");
+                }
+            } finally {
+                instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(instanceId));
+            }
+        }
+    }
+
+    @Order(85)
+    @Nested class MetricsBlock {
+        @Test
+        void authorizedUsageTracksAnIndependentDockerSample() throws Exception {
+            var info = dockerClient.infoCmd().exec();
+            boolean isolated = ("systemd".equals(info.getCGroupDriver()) || "cgroupfs".equals(info.getCGroupDriver()))
+                    && Boolean.TRUE.equals(info.getMemoryLimit());
+            if (Boolean.parseBoolean(System.getenv("GITHUB_ACTIONS"))) {
+                Assertions.assertThat(isolated).as("CI must provide per-container accounting").isTrue();
+            }
+            org.junit.jupiter.api.Assumptions.assumeTrue(isolated, "No per-container cgroup accounting");
+
+            // A bounded single busy thread with a stable 8 MiB tmpfs allocation. No published port.
+            var request = new CreateInstanceRequest().name("usage-" + UUID.randomUUID()).cpu(1).memory(32)
+                    .command("/bin/sh").args(List.of("-ec", "dd if=/dev/zero of=/dev/shm/load bs=1024 count=8192; "
+                            + "exec /bin/busybox timeout 45 /bin/sh -c 'while :; do :; done'"));
+            instanceId = instanceApi.createInstance(request).getId();
+            try {
+                assertInstanceStateEventually(InstanceState.RUNNING);
+                String id = dockerClient.inspectContainerCmd("MiniCloud-" + instanceId).exec().getId();
+                var samples = new java.util.concurrent.LinkedBlockingQueue<Statistics>();
+                try (var callback = new ResultCallback.Adapter<Statistics>() {
+                    @Override
+                    public void onNext(Statistics stats) {
+                        samples.offer(stats);
+                    }
+                }) {
+                    dockerClient.statsCmd(id).withNoStream(false).exec(callback);
+                    var before = samples.poll(10, TimeUnit.SECONDS);
+                    Assertions.assertThat(before).isNotNull();
+                    var usage = metricsApi.metrics(instanceId);
+                    var after = samples.poll(10, TimeUnit.SECONDS);
+                    Assertions.assertThat(after).isNotNull();
+                    var start = before.getCpuStats();
+                    var finish = after.getCpuStats();
+                    long consumed = finish.getCpuUsage().getTotalUsage() - start.getCpuUsage().getTotalUsage();
+                    long total = finish.getSystemCpuUsage() - start.getSystemCpuUsage();
+                    Assertions.assertThat(total).isPositive();
+                    double percent = 100.0 * consumed * finish.getOnlineCpus() / total;
+                    long bytes = after.getMemoryStats().getUsage();
+                    // Sampling windows can differ by a scheduler tick or a page allocation.
+                    Assertions.assertThat(percent).isPositive();
+                    Assertions.assertThat(bytes).isBetween(8L << 20, 32L << 20);
+                    Assertions.assertThat(usage.getCpuPercent()).isPositive()
+                            .isCloseTo(percent, Assertions.within(20.0));
+                    Assertions.assertThat(usage.getMemoryBytes()).isPositive()
+                            .isCloseTo(bytes, Assertions.within(2L << 20));
                 }
             } finally {
                 instanceApi.deleteInstanceWithHttpInfo(new DeleteInstanceRequest().instanceId(instanceId));
