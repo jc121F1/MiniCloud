@@ -35,7 +35,21 @@ class AttachmentCatalogTest {
             var other = new AuthenticatedSession("a-" + UUID.randomUUID(), "u-other", Session.SubjectType.USER);
             var store = new DynamoDbInstanceStore(client);
             store.initialize().join();
-            String volume = catalog.create(owner, Kind.VOLUME).id();
+            var started = new java.util.concurrent.CompletableFuture<String>();
+            var resume = new java.util.concurrent.CompletableFuture<Void>();
+            Mockito.doAnswer(call -> {
+                started.complete(call.getArgument(0));
+                return resume.join();
+            }).when(backend).create(Mockito.anyString());
+            var creating = java.util.concurrent.CompletableFuture.supplyAsync(() -> catalog.create(owner, Kind.VOLUME));
+            try {
+                String inProgress = started.orTimeout(10, java.util.concurrent.TimeUnit.SECONDS).join();
+                assertThatThrownBy(() -> catalog.delete(owner, Kind.VOLUME, inProgress))
+                        .isInstanceOf(ConflictException.class);
+            } finally {
+                resume.complete(null);
+            }
+            String volume = creating.join().id();
             String network = catalog.create(owner, Kind.NETWORK).id();
             assertThat(catalog.list(other, Kind.VOLUME)).isEmpty();
             assertThatThrownBy(() -> catalog.authorizeUse(other, Kind.VOLUME, volume))

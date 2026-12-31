@@ -56,12 +56,17 @@ public final class AuditJournal implements AuthorizationAuditSink {
                             a -> a.attributeName("stamp").attributeType("S"))
                     .keySchema(k -> k.attributeName("tenant").keyType("HASH"),
                             k -> k.attributeName("stamp").keyType("RANGE"))).join();
-            db.updateTimeToLive(t -> t.tableName(TABLE)
-                    .timeToLiveSpecification(s -> s.attributeName("expires").enabled(true))).join();
         } catch (CompletionException failure) {
             if (!(failure.getCause() instanceof ResourceInUseException)) {
                 throw failure;
             }
+        }
+        var ttl = db.describeTimeToLive(t -> t.tableName(TABLE)).join().timeToLiveDescription();
+        if ("DISABLED".equals(ttl.timeToLiveStatusAsString())) {
+            db.updateTimeToLive(t -> t.tableName(TABLE)
+                    .timeToLiveSpecification(s -> s.attributeName("expires").enabled(true))).join();
+        } else if (!"expires".equals(ttl.attributeName()) || "DISABLING".equals(ttl.timeToLiveStatusAsString())) {
+            throw new IllegalStateException("Audit table expiry configuration mismatch");
         }
         initialized = true;
     }
@@ -70,8 +75,22 @@ public final class AuditJournal implements AuthorizationAuditSink {
         return new java.time.format.DateTimeFormatterBuilder().appendInstant(9).toFormatter().format(instant);
     }
 
+    private static AuthorizationAuditEvent visible(AuthorizationAuditEvent event) {
+        if (event.caller() == null) {
+            return event;
+        }
+        String account = event.caller().accountId();
+        if ((event.resource() == null || account.equals(event.resource().accountId()))
+                && (event.attachmentTarget() == null || account.equals(event.attachmentTarget().accountId()))) {
+            return event;
+        }
+        return new AuthorizationAuditEvent(event.occurredAt(), event.kind(), event.caller(), event.action(),
+                null, null, null, event.outcome(), event.reason(), List.of());
+    }
+
     @Override
     public void record(AuthorizationAuditEvent event) {
+        event = visible(event);
         log.record(event);
         if (event.caller() == null) {
             return;
@@ -123,7 +142,7 @@ public final class AuditJournal implements AuthorizationAuditSink {
 
     private AuthorizationAuditEvent decode(String encoded) {
         try {
-            return json.readValue(encoded, AuthorizationAuditEvent.class);
+            return visible(json.readValue(encoded, AuthorizationAuditEvent.class));
         } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Invalid audit record");
         }

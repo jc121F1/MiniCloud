@@ -31,7 +31,8 @@ class AuditJournalTest {
     void partitionsFiltersAndPreservesSameInstantDecisions() {
         try (var resources = new RuntimeResources()) {
             var clock = Clock.fixed(Instant.now(), ZoneOffset.UTC);
-            var journal = new AuditJournal(ServiceModule.dynamoDbAsyncClient(resources), clock,
+            var client = ServiceModule.dynamoDbAsyncClient(resources);
+            var journal = new AuditJournal(client, clock,
                     new LoggingAuthorizationAuditSink());
             var audit = new AuthorizationAudit(clock, journal);
             var caller = new AuthenticatedSession("a-" + UUID.randomUUID(), "u-1", Session.SubjectType.USER);
@@ -46,6 +47,12 @@ class AuditJournalTest {
             assertThat(journal.query(guard, caller, null, clock.instant().minusSeconds(1).toString())).isEmpty();
             assertThat(journal.query(guard, new AuthenticatedSession("a-" + UUID.randomUUID(), "u-2",
                     Session.SubjectType.USER), null, null)).isEmpty();
+            audit.decision(caller, "instance:Describe", new ResourceReference("instance", "a-foreign", "instance", "i-secret"),
+                    new AuthorizationDecision(AuthorizationDecision.Outcome.DENY,
+                            AuthorizationDecision.Reason.CROSS_ACCOUNT, List.of()));
+            var reopened = new AuditJournal(client, clock, new LoggingAuthorizationAuditSink());
+            assertThat(reopened.query(guard, caller, null, null)).filteredOn(e -> e.reason().equals("CROSS_ACCOUNT"))
+                    .singleElement().satisfies(e -> assertThat(e.resource()).isNull());
             var denied = Mockito.mock(AuthorizationService.class, invocation -> {
                 throw new AuthorizationDeniedException();
             });

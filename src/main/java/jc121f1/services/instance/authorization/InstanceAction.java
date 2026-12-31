@@ -6,10 +6,6 @@ import jc121f1.model.authz.ServiceId;
 import java.util.Set;
 
 public enum InstanceAction implements ActionDefinition {
-    MANAGE_VOLUMES("ManageVolumes", InstanceResourceType.ACCOUNT),
-    ATTACH_VOLUME("AttachVolume", InstanceResourceType.VOLUME),
-    MANAGE_NETWORKS("ManageNetworks", InstanceResourceType.ACCOUNT),
-    JOIN_NETWORK("JoinNetwork", InstanceResourceType.NETWORK),
     CREATE("Create", InstanceResourceType.ACCOUNT),
     LIST("List", InstanceResourceType.ACCOUNT),
     DESCRIBE("Describe", InstanceResourceType.INSTANCE),

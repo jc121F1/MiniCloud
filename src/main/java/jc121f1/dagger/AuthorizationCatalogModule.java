@@ -21,7 +21,7 @@ public final class AuthorizationCatalogModule {
     @Singleton
     public static ActionRegistry actionRegistry() {
         return new ActionRegistry(Stream.<ActionDefinition[]>of(
-                        InstanceAction.values(), AuthAction.values(), PolicyAction.values())
+                        jc121f1.services.volume.AttachmentAction.values(), InstanceAction.values(), AuthAction.values(), PolicyAction.values())
                 .flatMap(Stream::of)
                 .map(ActionDescriptor::from).toList());
     }

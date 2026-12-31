@@ -3,7 +3,6 @@ package jc121f1.services.volume;
 import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.authz.ResourceReference;
 import jc121f1.services.authz.AuthorizationService;
-import jc121f1.services.instance.authorization.InstanceAction;
 import jc121f1.services.instance.authorization.InstanceResourceType;
 import jc121f1.services.instance.exceptions.ConflictException;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
@@ -30,20 +29,21 @@ public final class AttachmentCatalog {
     private final DynamoDbAsyncClient db;
     private final VolumeBackend volumes;
     private final AuthorizationService authorization;
+    private final java.util.Set<String> provisioning = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private boolean initialized;
 
     public record Entry(String id, String phase, int attachments) { }
 
     public enum Kind {
-        VOLUME("vol-", InstanceAction.MANAGE_VOLUMES, InstanceAction.ATTACH_VOLUME, InstanceResourceType.VOLUME),
-        NETWORK("n-", InstanceAction.MANAGE_NETWORKS, InstanceAction.JOIN_NETWORK, InstanceResourceType.NETWORK);
+        VOLUME("vol-", AttachmentAction.MANAGE_VOLUMES, AttachmentAction.ATTACH_VOLUME, InstanceResourceType.VOLUME),
+        NETWORK("n-", AttachmentAction.MANAGE_NETWORKS, AttachmentAction.JOIN_NETWORK, InstanceResourceType.NETWORK);
 
         private final String prefix;
-        private final InstanceAction manage;
-        private final InstanceAction attach;
+        private final AttachmentAction manage;
+        private final AttachmentAction attach;
         private final InstanceResourceType type;
 
-        Kind(String prefix, InstanceAction manage, InstanceAction attach, InstanceResourceType type) {
+        Kind(String prefix, AttachmentAction manage, AttachmentAction attach, InstanceResourceType type) {
             this.prefix = prefix;
             this.manage = manage;
             this.attach = attach;
@@ -93,14 +93,20 @@ public final class AttachmentCatalog {
         var item = new java.util.HashMap<>(key(caller.accountId(), id));
         item.put("refs", fromN("0"));
         item.put("phase", fromS("CREATING"));
-        db.putItem(p -> p.tableName(TABLE).item(item).conditionExpression("attribute_not_exists(rid)")).join();
-        if (kind == Kind.VOLUME) {
-            volumes.create(id);
+        // The single controller distinguishes an in-flight provision from a stranded CREATING row.
+        provisioning.add(id);
+        try {
+            db.putItem(p -> p.tableName(TABLE).item(item).conditionExpression("attribute_not_exists(rid)")).join();
+            if (kind == Kind.VOLUME) {
+                volumes.create(id);
+            }
+            db.updateItem(u -> u.tableName(TABLE).key(key(caller.accountId(), id))
+                    .conditionExpression("phase = :old").updateExpression("SET phase = :new")
+                    .expressionAttributeValues(Map.of(":old", fromS("CREATING"), ":new", fromS("AVAILABLE")))).join();
+            return new Entry(id, "AVAILABLE", 0);
+        } finally {
+            provisioning.remove(id);
         }
-        db.updateItem(u -> u.tableName(TABLE).key(key(caller.accountId(), id))
-                .conditionExpression("phase = :old").updateExpression("SET phase = :new")
-                .expressionAttributeValues(Map.of(":old", fromS("CREATING"), ":new", fromS("AVAILABLE")))).join();
-        return new Entry(id, "AVAILABLE", 0);
     }
 
     public List<Entry> list(AuthenticatedSession caller, Kind kind) {
@@ -127,6 +133,9 @@ public final class AttachmentCatalog {
         manage(caller, kind);
         validate(kind, id);
         initialize();
+        if (provisioning.contains(id)) {
+            throw new ConflictException("Creation still in progress");
+        }
         var key = key(caller.accountId(), id);
         try {
             db.updateItem(u -> u.tableName(TABLE).key(key)
