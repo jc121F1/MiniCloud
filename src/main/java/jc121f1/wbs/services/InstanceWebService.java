@@ -55,6 +55,7 @@ public class InstanceWebService extends WebService {
                 get("health", health::handle, PlatformHealth.Probe.LOCAL);
 
                 var resources = new ResourceHandlers(component);
+                get("v1/quotas", resources::quotas);
                 get("v1/audit", resources::audit);
                 get("v1/volumes", resources::volumes);
                 post("v1/volumes", resources::createVolume);

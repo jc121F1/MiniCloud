@@ -1,26 +1,26 @@
 ---
 type: task
 id: MC-012
-status: approved
+status: review
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
+owner: coordinator
+assigned_to: coordinator
+ecosystem: Codex
 approval_record: "2026-12-31 Jack approved MC-012 as written for per-account resource quotas at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-004, MC-008]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
+files: [docs/instance-extensions.md, src/main/java/jc121f1/model/instance/dao/Instance.java, src/main/java/jc121f1/services/instance/InstanceServiceImpl.java, src/main/java/jc121f1/services/instance/quota/AccountQuota.java, src/main/java/jc121f1/services/instance/quota/QuotaExceededException.java, src/main/java/jc121f1/services/instance/store/nosql/DynamoDbInstanceStore.java, src/main/java/jc121f1/wbs/exceptions/MiniCloudExceptionMapper.java, src/main/java/jc121f1/wbs/handlers/instance/InstanceV1Errors.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/test/java/jc121f1/mc012/AccountQuotaTest.java, src/test/java/jc121f1/mc012/QuotaLifecycleTest.java]
+branch: codex/mc012-compute
+base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
+worktree: /workspace/mc012
+handoff_commit: c168b089de598274eef6640a7810443d28be97fc
+handoff_record: "2026-12-31 Reapplied 7820ea2 on accepted main. Java 25 focused tests passed 26/26 with DynamoDB Local including live loopback HTTP routes and mocked compute and auth."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "MC-008 accepted. Record the compute quota assignment against merged main before dispatch."
+next_action: Review integrated candidate and full build evidence before source merge and owner acceptance.
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -51,13 +51,15 @@ Account identity from [the authorization design](../authz-design.md). Concurrent
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+Coordinator owns the paths above and a disposable loopback DynamoDB Local for tests. Compute only.
 
 ## Blocker
 None.
 
 ## Handoff
-Pending.
+2026-12-31 · Java 25, DynamoDbLocalAvailable=True, isolated metadata endpoint. Ran `bash gradlew --offline test --rerun --tests 'jc121f1.mc012.*' --tests 'jc121f1.mc013.AttachmentCatalogTest' --tests '*DynamoDbInstanceStoreIdempotencyTest' --tests '*DynamoDbInstanceStoreTest'` with 26 passes and no skips. Tested admission races, legacy inventory, replay, denied starts and creates, stop and deletion accounting and account usage authorization. HTTP tests mock authentication and compute. Full build results tracked with the draft.
+
+[Compute quotas](../instance-extensions.md#account-quotas) adds GET /v1/quotas under instance:List and HTTP 409 for exhausted limits. The instance table gains reserved counter rows and an optional quotaIdle flag. Stop old writers before upgrading. Existing launch formats remain supported. Storage capacity including retained volumes remains separate.
 
 ## Integration and acceptance
 Pending.
