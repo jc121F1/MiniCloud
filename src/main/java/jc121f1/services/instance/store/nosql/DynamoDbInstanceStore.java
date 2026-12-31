@@ -6,6 +6,8 @@ import jc121f1.common.store.nosql.DynamoDbStoreDefinition;
 import jc121f1.common.store.nosql.GlobalSecondaryIndexDefinition;
 import jc121f1.common.store.nosql.UniqueConstraint;
 import jc121f1.model.instance.dao.Instance;
+import jc121f1.services.instance.quota.AccountQuota;
+import jc121f1.services.instance.quota.QuotaExceededException;
 import jc121f1.services.instance.store.InstanceStore;
 import jc121f1.services.instance.exceptions.ConflictException;
 import lombok.extern.slf4j.Slf4j;
@@ -41,14 +43,25 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
     private static final String TRANSACTION_CONFLICT = "TransactionConflict";
     private static final int MAX_TOKEN_CONFLICT_RETRIES = 20;
 
+    private static final AccountQuota EMPTY = new AccountQuota(0, 0, 0);
+    private final AccountQuota limits;
+
+    public record Quotas(AccountQuota limits, AccountQuota usage) { }
+
     @Inject
     public DynamoDbInstanceStore(final DynamoDbAsyncClient dynamoDbClient) {
-        super(dynamoDbClient, createDefinition(TABLE_NAME));
+        this(dynamoDbClient, TABLE_NAME, new AccountQuota(8, 8, 8192));
     }
 
     @VisibleForTesting
     public DynamoDbInstanceStore(final DynamoDbAsyncClient dynamoDbClient, String tableName) {
-        super(dynamoDbClient, createDefinition(tableName));
+        this(dynamoDbClient, tableName, null);
+    }
+
+    @VisibleForTesting
+    public DynamoDbInstanceStore(DynamoDbAsyncClient client, String tableName, AccountQuota limits) {
+        super(client, createDefinition(tableName));
+        this.limits = limits;
     }
 
     @VisibleForTesting
@@ -57,6 +70,67 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
             final DynamoDbAsyncTable<Instance> table
     ) {
         super(dynamoDbAsyncClient, table, createDefinition(TABLE_NAME));
+        limits = null;
+    }
+
+    @Override
+    public CompletableFuture<Void> initialize() {
+        if (limits == null) {
+            return super.initialize();
+        }
+        // Single-host upgrade, before recovery and before the HTTP listener opens.
+        return super.initialize().thenCompose(ignored -> list()).thenCompose(rows -> {
+            Map<String, AccountQuota> inventory = new java.util.HashMap<>();
+            for (var row : rows) {
+                inventory.put(row.accountId(), inventory.getOrDefault(row.accountId(), EMPTY).add(row));
+            }
+            CompletableFuture<Void> result = CompletableFuture.completedFuture(null);
+            for (var entry : inventory.entrySet()) {
+                var seed = entry.getValue().initialize(table.tableName(), entry.getKey()).put();
+                result = result.thenCompose(ignored -> dynamoDbAsyncClient.putItem(r -> r.tableName(seed.tableName())
+                        .item(seed.item()).conditionExpression(seed.conditionExpression())).handle((response, failure) -> {
+                            if (failure != null && !(unwrap(failure) instanceof
+                                    software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException)) {
+                                throw new CompletionException(failure);
+                            }
+                            return null;
+                        }));
+            }
+            return result;
+        });
+    }
+
+    public Quotas quotas(String account) {
+        var row = dynamoDbAsyncClient.getItem(r -> r.tableName(table.tableName())
+                .key(AccountQuota.key(account)).consistentRead(true)).join();
+        return new Quotas(limits, row.hasItem() ? AccountQuota.usage(row.item()) : EMPTY);
+    }
+
+    private List<TransactWriteItem> charge(List<TransactWriteItem> items, Instance row, int count, boolean reserve) {
+        if (limits == null) {
+            return items;
+        }
+        var all = new java.util.ArrayList<>(items);
+        boolean active = AccountQuota.active(row);
+        all.add(limits.change(table.tableName(), row.accountId(), count, active ? row.cpu() : 0,
+                active ? row.memory() : 0, reserve));
+        return List.copyOf(all);
+    }
+
+    @Override
+    protected List<TransactWriteItem> updateItems(Instance previous, Instance updated, Expression condition) {
+        var items = super.updateItems(previous, updated, condition);
+        if (AccountQuota.active(previous) == AccountQuota.active(updated)) {
+            return items;
+        }
+        boolean reserve = AccountQuota.active(updated);
+        return charge(items, reserve ? updated : previous, 0, reserve);
+    }
+
+    private boolean lastReason(Throwable error, String code) {
+        return limits != null && unwrap(error) instanceof TransactionCanceledException canceled
+                && !canceled.cancellationReasons().isEmpty()
+                && code.equals(canceled.cancellationReasons().getLast().code());
     }
 
     private static DynamoDbStoreDefinition<Instance> createDefinition(String tableName) {
@@ -90,13 +164,15 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 return CompletableFuture.completedFuture(instance);
             }
             Throwable cause = unwrap(error);
-            if (attempt < MAX_TOKEN_CONFLICT_RETRIES && sameTokenCreateInFlight(instance, cause)) {
-                // Only a competing create holding the same account-scoped token justifies waiting:
-                // it may still be committing the token reservation. Name-only contention with a
-                // different (or absent) token is reported immediately instead of being delayed.
+            if (attempt < MAX_TOKEN_CONFLICT_RETRIES && (sameTokenCreateInFlight(instance, cause)
+                    || lastReason(cause, TRANSACTION_CONFLICT))) {
+                // Retry a competing token or a concurrent write to the shared account counter.
                 return CompletableFuture.supplyAsync(() -> null,
                                 CompletableFuture.delayedExecutor(10L * (attempt + 1), TimeUnit.MILLISECONDS))
                         .thenCompose(ignoredRetry -> createWithConflictRetry(instance, attempt + 1));
+            }
+            if (lastReason(error, "ConditionalCheckFailed")) {
+                throw new QuotaExceededException();
             }
             throw mutationFailure(error);
         }).thenCompose(future -> future);
@@ -124,12 +200,12 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
 
     @Override
     protected List<TransactWriteItem> createItems(Instance instance) {
-        return attachments(super.createItems(instance), instance, true);
+        return charge(attachments(super.createItems(instance), instance, true), instance, 1, true);
     }
 
     @Override
     protected List<TransactWriteItem> deleteItems(Instance instance, Expression condition) {
-        return attachments(super.deleteItems(instance, condition), instance, false);
+        return charge(attachments(super.deleteItems(instance, condition), instance, false), instance, 1, false);
     }
 
     private static List<TransactWriteItem> attachments(List<TransactWriteItem> writes, Instance instance, boolean attach) {
@@ -188,9 +264,19 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
             throw new IllegalArgumentException("Instance launch configuration cannot change");
         }
         long revision = previous.revision() == null ? 1 : Math.incrementExact(previous.revision());
-        Instance versioned = updated.toBuilder().revision(revision).build();
+        // Deletion and reconciliation of an already idle workload must never charge it again.
+        boolean idle = limits != null && switch (updated.state()) {
+            case STOPPED -> true;
+            case STARTING, RUNNING -> false;
+            default -> !AccountQuota.active(previous);
+        };
+        Instance versioned = updated.toBuilder().revision(revision).quotaIdle(idle ? true : null).build();
         return super.update(previous, versioned, combine(expectedRevision(previous), condition))
                 .exceptionally(error -> {
+                    if (!AccountQuota.active(previous) && AccountQuota.active(versioned)
+                            && lastReason(error, "ConditionalCheckFailed")) {
+                        throw new QuotaExceededException();
+                    }
                     throw mutationFailure(error);
                 });
     }

@@ -23,6 +23,7 @@ public class MiniCloudExceptionMapper {
             Function<String, CustomerFacingError>> exceptionMap = Map.of(
             jc121f1.services.instance.exceptions.UnauthorizedException.class, UnauthorizedError::new,
             jc121f1.services.instance.exceptions.ValidationException.class, ValidationError::new,
+            jc121f1.services.instance.quota.QuotaExceededException.class, ConflictError::new,
             jc121f1.services.instance.exceptions.ConflictException.class, ConflictError::new,
             jc121f1.services.instance.exceptions.ResourceNotFoundException.class, ResourceNotFoundError::new,
             jc121f1.services.authz.exceptions.AuthorizationDeniedException.class, ignored -> new ForbiddenError("Access denied"),

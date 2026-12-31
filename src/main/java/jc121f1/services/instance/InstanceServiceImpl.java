@@ -497,6 +497,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
             try {
                 instanceStore.create(createdInstance).join();
             } catch (CompletionException failure) {
+                if (operationFailure(failure) instanceof jc121f1.services.instance.quota.QuotaExceededException quota) {
+                    throw quota;
+                }
                 if (createdInstance.containerPort() != null && operationFailure(failure) instanceof ConflictException) {
                     throw new ConflictException("Instance name or host port is already in use");
                 }

@@ -26,3 +26,11 @@ On Auth (7071), `POST /credentials/generate` returns a secret once. Use a separa
 `GET /v1/instances/{instanceId}/metrics` requires instance:Describe. CPU percentage uses Docker deltas, where 100 means one CPU. Memory is raw Docker usage in bytes including cache. Missing or ambiguous readings are null. Four concurrent samples maximum, three seconds per request after authorization. Missing cgroup isolation disables sampling.
 
 `GET /v1/audit` requires the owner-only authz:ReadAudit action. Optional `from` and `through` are inclusive UTC timestamps. Returns up to 100 newest events from the caller's account. There is no HTTP update or delete. Events describe decisions and selected operations. Audit delivery is best effort and preserves the existing logger. Set JVM property `minicloud.audit.retention-days` on every service (1–3650, default 30). Reads enforce retention. Physical expiry depends on DynamoDB TTL support and can lag, especially in local development. Configure log retention separately.
+
+## Account quotas
+
+Use authenticated `GET /v1/quotas` with account-level `instance:List` to see `limits` and `usage` for your own account. Defaults are 8 instances, 8 whole CPUs and 8192 MiB. The usage fields are `instances`, `cpu` and `memoryMiB`. These are reservations, separate from measured utilization.
+
+Creation charges the resolved size and one instance in the metadata transaction. A confirmed stop releases CPU and memory. Restart reserves them again. A pending or uncertain operation retains its reservation. Completed deletion releases the remaining reservation, including the instance slot. HTTP 409 with a quota message means admission failed. Stop another instance to free compute or delete one to free a slot.
+
+On single-host upgrade, stop the old writer before starting the new version. Startup counts existing instances before opening the API and seeds missing account counters. Existing counters survive restart. Mixed writers, rollback to a writer without accounting, and manual metadata edits are unsupported.
