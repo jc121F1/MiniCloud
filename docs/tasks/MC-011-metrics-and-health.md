@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-011
-status: backlog
+status: in_progress
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: coordinator
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-011 as written for bounded CPU and memory metrics at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-030]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [src/main/java/jc121f1/services/instance/metrics/**, src/test/java/jc121f1/mc011/**]
+branch: codex/approved-lanes
+base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
+worktree: /workspace/mcb
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Implement and return evidence for coordinator integration."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 # Expose instance CPU and memory usage
 
@@ -47,7 +47,7 @@ Requires [MC-030](MC-030-instance-readiness.md) to be done. Preserve the existin
 - [ ] Record verification commands and results.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
 
 ## Blocker
 None.

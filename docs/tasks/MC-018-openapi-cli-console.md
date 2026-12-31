@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-018
-status: backlog
+status: in_progress
 priority: P3
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: mc018
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-018 as written for OpenAPI, CLI and web console at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-034]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [client/**, console/**]
+branch: codex/mc018
+base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
+worktree: /workspace/mc018
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Implement and return evidence for coordinator integration."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 # Publish the OpenAPI spec, full CLI and web console
 
@@ -47,7 +47,7 @@ Requires [MC-034](MC-034-scriptable-deployment.md) to be done. Preserve the exis
 - [ ] Record verification commands and results.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
 
 ## Blocker
 None.
