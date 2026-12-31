@@ -6,6 +6,7 @@ import jc121f1.model.authz.ServiceId;
 import java.util.Set;
 
 public enum PolicyAction implements ActionDefinition {
+    READ_AUDIT("ReadAudit", PolicyResourceType.ACCOUNT),
     CREATE_POLICY("CreatePolicy", PolicyResourceType.ACCOUNT),
     GET_POLICY("GetPolicy", PolicyResourceType.POLICY),
     LIST_POLICIES("ListPolicies", PolicyResourceType.ACCOUNT),

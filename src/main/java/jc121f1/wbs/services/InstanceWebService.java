@@ -54,11 +54,24 @@ public class InstanceWebService extends WebService {
                 get(rootHandler);
                 get("health", health::handle, PlatformHealth.Probe.LOCAL);
 
+                var resources = new ResourceHandlers(component);
+                get("v1/audit", resources::audit);
+                get("v1/volumes", resources::volumes);
+                post("v1/volumes", resources::createVolume);
+                delete("v1/volumes/{id}", resources::deleteVolume);
+                get("v1/networks", resources::networks);
+                post("v1/networks", resources::createNetwork);
+                delete("v1/networks/{id}", resources::deleteNetwork);
+                get("v1/networks/{id}/addresses/{source}", resources::address);
+                String grant = "v1/networks/{id}/tcp/{source}/{target}/{port}";
+                post(grant, resources::allow);
+                delete(grant, resources::revoke);
                 path("v1/instances", () -> {
                     get(handlers::listV1);
                     post(InstanceV1Errors.withHttpErrors(handlers::createV1));
                     get("{instanceId}", handlers::getV1);
                     get("{instanceId}/diagnostics", handlers::diagnoseV1);
+                    get("{instanceId}/metrics", resources::metrics);
                     post("{instanceId}/start", InstanceV1Errors.withHttpErrors(handlers::startV1));
                     post("{instanceId}/stop", InstanceV1Errors.withHttpErrors(handlers::stopV1));
                     delete("{instanceId}", InstanceV1Errors.withHttpErrors(handlers::deleteV1));

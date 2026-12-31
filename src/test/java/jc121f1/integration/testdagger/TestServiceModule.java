@@ -23,6 +23,20 @@ import java.time.ZoneOffset;
 @Module
 @VisibleForTesting
 public class TestServiceModule {
+    @Provides
+    jc121f1.services.volume.VolumeBackend volumes() {
+        return Mockito.mock(jc121f1.services.volume.VolumeBackend.class);
+    }
+
+    @Provides @Singleton
+    software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient database() {
+        return Mockito.mock(software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient.class);
+    }
+
+    @Provides
+    java.util.concurrent.Executor executor() {
+        return Runnable::run;
+    }
 
     @Provides @Singleton
     StoreInitializer storeInitializer() {

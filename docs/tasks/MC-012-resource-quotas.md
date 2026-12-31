@@ -1,12 +1,12 @@
 ---
 type: task
 id: MC-012
-status: backlog
+status: approved
 priority: P1
 owner: unassigned
 assigned_to: unassigned
 ecosystem: unassigned
-approval_record: ""
+approval_record: "2026-12-31 Jack approved MC-012 as written for per-account resource quotas at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-004, MC-008]
 files: []
 branch: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Await MC-008 completion before dispatch."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-31
 ---
 # Enforce per-account resource quotas
 

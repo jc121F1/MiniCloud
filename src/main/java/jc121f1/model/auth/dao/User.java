@@ -27,7 +27,7 @@ public record User (
     @JsonIgnore @OpenApiIgnore String passwordHash,
     @OpenApiRequired String accountId,
     @JsonIgnore
-    @OpenApiRequired
+    @OpenApiIgnore
     @EqualsAndHashCode.Exclude
     @JsonSerialize(using = TruncatedInstantSerializer.class)
     @JsonDeserialize(using = TruncatedInstantDeserializer.class)

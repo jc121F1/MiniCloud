@@ -3,6 +3,8 @@ package jc121f1.services.instance.authorization;
 import jc121f1.model.authz.ResourceType;
 
 public enum InstanceResourceType implements ResourceType {
+    VOLUME("volume"),
+    NETWORK("network"),
     ACCOUNT("account"),
     INSTANCE("instance");
 

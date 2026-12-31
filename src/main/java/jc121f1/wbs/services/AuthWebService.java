@@ -47,7 +47,14 @@ public class AuthWebService extends WebService {
                     post("transfer-ownership", handlers::transferOwnership, AuthOperation.TRANSFER_OWNERSHIP);
                     post("login", handlers::login);
                 });
+                path("key-pairs", () -> {
+                    get(ctx -> component.keyPairHandlers().list(ctx), AuthOperation.LIST_KEY_PAIRS);
+                    post(ctx -> component.keyPairHandlers().create(ctx), AuthOperation.CREATE_KEY_PAIR);
+                    io.javalin.apibuilder.ApiBuilder.delete("{id}", ctx -> component.keyPairHandlers().delete(ctx),
+                            AuthOperation.DELETE_KEY_PAIR);
+                });
                 path("credentials", () -> {
+                    get(handlers::listCredentials, AuthOperation.LIST_CREDENTIALS);
                     post("generate", handlers::generateCredential);
                     post("exchange", handlers::exchangeServiceCredential);
                     post("invalidate", handlers::invalidateCredential, AuthOperation.INVALIDATE_CREDENTIAL);

@@ -17,6 +17,7 @@ import jc121f1.model.auth.api.request.InvalidateCredentialRequest;
 import jc121f1.model.auth.api.request.LoginRequest;
 import jc121f1.model.auth.api.request.TransferOwnershipRequest;
 import jc121f1.model.auth.dao.Account;
+import jc121f1.model.auth.dao.CredentialSummary;
 import jc121f1.model.auth.dao.PublicFacingCredential;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.auth.dao.User;
@@ -79,11 +80,19 @@ public final class AuthHandlers {
         ctx.json(service.login(AuthRequestBody.read(ctx, LoginRequest.class)));
     }
 
+    @OpenApi(summary = "List account access keys", operationId = "listCredentials",
+            path = "/credentials", methods = HttpMethod.GET, tags = {"Credential"},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = CredentialSummary[].class)))
+    public void listCredentials(@NotNull Context ctx) {
+        ctx.json(service.listCredentials(AuthContext.require(ctx)));
+    }
+
     @OpenApi(summary = "GenerateCredential credential operation", operationId = "generateCredential",
             path = "/credentials/generate", methods = HttpMethod.POST, tags = {"Credential"},
             requestBody = @OpenApiRequestBody(content = @OpenApiContent(from = GenerateCredentialRequest.class)),
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = PublicFacingCredential.class)))
     public void generateCredential(@NotNull Context ctx) {
+        ctx.header("Cache-Control", "no-store");
         ctx.json(service.generateCredential(AuthRequestBody.read(ctx, GenerateCredentialRequest.class)));
     }
 

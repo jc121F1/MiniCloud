@@ -23,6 +23,7 @@ import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledExcepti
 import javax.inject.Inject;
 import javax.inject.Singleton;
 import java.util.List;
+import jc121f1.services.volume.AttachmentCatalog;
 import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
@@ -121,6 +122,27 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 && TRANSACTION_CONFLICT.equals(reasons.get(tokenLockIndex).code());
     }
 
+    @Override
+    protected List<TransactWriteItem> createItems(Instance instance) {
+        return attachments(super.createItems(instance), instance, true);
+    }
+
+    @Override
+    protected List<TransactWriteItem> deleteItems(Instance instance, Expression condition) {
+        return attachments(super.deleteItems(instance, condition), instance, false);
+    }
+
+    private static List<TransactWriteItem> attachments(List<TransactWriteItem> writes, Instance instance, boolean attach) {
+        var all = new java.util.ArrayList<>(writes);
+        if (instance.volumeId() != null) {
+            all.add(AttachmentCatalog.change(instance.accountId(), AttachmentCatalog.Kind.VOLUME, instance.volumeId(), attach));
+        }
+        if (instance.networkId() != null) {
+            all.add(AttachmentCatalog.change(instance.accountId(), AttachmentCatalog.Kind.NETWORK, instance.networkId(), attach));
+        }
+        return List.copyOf(all);
+    }
+
     private int tokenLockIndex(Instance instance) {
         String tokenKey = clientTokenKey(instance);
         if (tokenKey == null) {
@@ -150,11 +172,18 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
                 || !Objects.equals(previous.imageDigest(), updated.imageDigest())) {
             throw new IllegalArgumentException("Instance image cannot change");
         }
-        if (!Objects.equals(previous.command(), updated.command())
+        if (!Objects.equals(previous.volumeId(), updated.volumeId())
+                || !Objects.equals(previous.mountPath(), updated.mountPath())
+                || !Objects.equals(previous.networkId(), updated.networkId())
+                || !Objects.equals(previous.keyPairId(), updated.keyPairId())
+                || !Objects.equals(previous.launchPublicKey(), updated.launchPublicKey())
+                || !Objects.equals(previous.command(), updated.command())
                 || !previous.args().equals(updated.args()) || !previous.env().equals(updated.env())
                 || !Objects.equals(previous.containerPort(), updated.containerPort())
                 || !Objects.equals(previous.hostPort(), updated.hostPort())
                 || !Objects.equals(previous.assignedHostPort(), updated.assignedHostPort())
+                || !Objects.equals(previous.instanceType(), updated.instanceType())
+                || !previous.tags().equals(updated.tags())
                 || previous.cpu() != updated.cpu() || previous.memory() != updated.memory()) {
             throw new IllegalArgumentException("Instance launch configuration cannot change");
         }

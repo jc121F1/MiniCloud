@@ -1,0 +1,149 @@
+package jc121f1.wbs.services;
+
+import io.javalin.http.Context;
+import io.javalin.openapi.HttpMethod;
+import io.javalin.openapi.OpenApi;
+import io.javalin.openapi.OpenApiContent;
+import io.javalin.openapi.OpenApiParam;
+import io.javalin.openapi.OpenApiResponse;
+import jc121f1.dagger.instance.InstanceWebServiceComponent;
+import jc121f1.model.auth.AuthContext;
+import jc121f1.services.authz.audit.AuthorizationAuditEvent;
+import jc121f1.services.instance.exceptions.ResourceNotFoundException;
+import jc121f1.services.instance.exceptions.ValidationException;
+import jc121f1.services.instance.metrics.UsageReader;
+import jc121f1.services.network.PrivateNetworks;
+import jc121f1.services.volume.AttachmentCatalog.Entry;
+import jc121f1.services.volume.AttachmentCatalog.Kind;
+
+import java.util.Map;
+
+/** Account-level administration. Endpoint membership always comes from strongly consistent metadata. */
+public final class ResourceHandlers {
+    private final InstanceWebServiceComponent component;
+
+    ResourceHandlers(InstanceWebServiceComponent component) {
+        this.component = component;
+    }
+
+    private static void empty(Context ctx) {
+        if (ctx.queryString() != null || ctx.bodyAsBytes().length != 0) {
+            throw new ValidationException("No options supported");
+        }
+    }
+
+    private String endpoint(Context ctx, String name) {
+        var caller = AuthContext.require(ctx);
+        component.catalog().manage(caller, Kind.NETWORK);
+        return component.instanceStore().get(ctx.pathParam(name), true).join()
+                .filter(row -> caller.accountId().equals(row.accountId()) && ctx.pathParam("id").equals(row.networkId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Unknown endpoint")).id();
+    }
+
+    private static int port(Context ctx) {
+        String value = ctx.pathParam("port");
+        if (!value.matches("[1-9][0-9]{0,4}") || Integer.parseInt(value) > 65535
+                || ctx.pathParam("source").equals(ctx.pathParam("target"))) {
+            throw new ValidationException("Expected two distinct endpoints and a TCP port");
+        }
+        return Integer.parseInt(value);
+    }
+
+    @OpenApi(operationId = "audit", path = "/v1/audit", methods = HttpMethod.GET,
+            queryParams = {@OpenApiParam(name = "from"), @OpenApiParam(name = "through")},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = AuthorizationAuditEvent[].class)))
+    public void audit(Context ctx) {
+        ctx.header("Cache-Control", "no-store").json(component.auditJournal().query(component.authorization(),
+                AuthContext.require(ctx), ctx.queryParam("from"), ctx.queryParam("through")));
+    }
+
+    @OpenApi(operationId = "metrics", path = "/v1/instances/{instanceId}/metrics", methods = HttpMethod.GET,
+            pathParams = {@OpenApiParam(name = "instanceId", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = UsageReader.Usage.class)))
+    public void metrics(Context ctx) {
+        ctx.header("Cache-Control", "no-store").json(component.usageReader().read(AuthContext.require(ctx),
+                ctx.pathParam("instanceId")));
+    }
+
+    @OpenApi(operationId = "volumes", path = "/v1/volumes", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry[].class)))
+    public void volumes(Context ctx) {
+        ctx.json(component.catalog().list(AuthContext.require(ctx), Kind.VOLUME));
+    }
+
+    @OpenApi(operationId = "createVolume", path = "/v1/volumes", methods = HttpMethod.POST,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
+    public void createVolume(Context ctx) {
+        empty(ctx);
+        ctx.json(component.catalog().create(AuthContext.require(ctx), Kind.VOLUME));
+    }
+
+    @OpenApi(operationId = "deleteVolume", path = "/v1/volumes/{id}", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteVolume(Context ctx) {
+        empty(ctx);
+        component.catalog().delete(AuthContext.require(ctx), Kind.VOLUME, ctx.pathParam("id"));
+        ctx.status(204);
+    }
+
+    @OpenApi(operationId = "networks", path = "/v1/networks", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry[].class)))
+    public void networks(Context ctx) {
+        ctx.json(component.catalog().list(AuthContext.require(ctx), Kind.NETWORK));
+    }
+
+    @OpenApi(operationId = "createNetwork", path = "/v1/networks", methods = HttpMethod.POST,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
+    public void createNetwork(Context ctx) {
+        empty(ctx);
+        ctx.json(component.catalog().create(AuthContext.require(ctx), Kind.NETWORK));
+    }
+
+    @OpenApi(operationId = "deleteNetwork", path = "/v1/networks/{id}", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteNetwork(Context ctx) {
+        empty(ctx);
+        component.catalog().delete(AuthContext.require(ctx), Kind.NETWORK, ctx.pathParam("id"));
+        ctx.status(204);
+    }
+
+    @OpenApi(operationId = "address", path = "/v1/networks/{id}/addresses/{source}", methods = HttpMethod.GET,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Map.class)))
+    public void address(Context ctx) {
+        String source = endpoint(ctx, "source");
+        ctx.json(Map.of("address", new PrivateNetworks(component.dockerClient()).address(ctx.pathParam("id"), source)));
+    }
+
+    @OpenApi(operationId = "allow", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "target", required = true),
+                    @OpenApiParam(name = "port", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Map.class)))
+    public void allow(Context ctx) {
+        empty(ctx);
+        String source = endpoint(ctx, "source");
+        String target = endpoint(ctx, "target");
+        var networks = new PrivateNetworks(component.dockerClient());
+        ctx.json(Map.of("host", networks.allow(ctx.pathParam("id"), source, target, port(ctx))));
+    }
+
+    @OpenApi(operationId = "revoke", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "target", required = true),
+                    @OpenApiParam(name = "port", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void revoke(Context ctx) {
+        empty(ctx);
+        String source = endpoint(ctx, "source");
+        String target = endpoint(ctx, "target");
+        var networks = new PrivateNetworks(component.dockerClient());
+        networks.revoke(ctx.pathParam("id"), source, target, port(ctx));
+        ctx.status(204);
+    }
+}

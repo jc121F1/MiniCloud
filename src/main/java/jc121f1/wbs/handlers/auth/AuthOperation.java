@@ -7,6 +7,10 @@ public enum AuthOperation implements RouteRole {
     CREATE_USER,
     DESCRIBE_USER,
     DELETE_USER,
+    LIST_CREDENTIALS,
+    CREATE_KEY_PAIR,
+    LIST_KEY_PAIRS,
+    DELETE_KEY_PAIR,
     INVALIDATE_CREDENTIAL,
     TRANSFER_OWNERSHIP
 }

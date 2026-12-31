@@ -11,6 +11,7 @@ import jc121f1.model.auth.api.request.LoginRequest;
 import jc121f1.model.auth.api.request.TransferOwnershipRequest;
 import jc121f1.model.auth.dao.Account;
 import jc121f1.model.auth.dao.AuthenticatedSession;
+import jc121f1.model.auth.dao.CredentialSummary;
 import jc121f1.model.auth.dao.PublicFacingCredential;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.auth.dao.User;
@@ -29,6 +30,7 @@ public interface AuthService {
     Session login(LoginRequest loginRequest);
     Session exchangeServiceCredential(ExchangeServiceCredentialRequest request);
     PublicFacingCredential generateCredential(GenerateCredentialRequest request);
+    java.util.List<CredentialSummary> listCredentials(AuthenticatedSession caller);
     void invalidateCredential(AuthenticatedSession caller, InvalidateCredentialRequest credential);
     AuthenticatedSession authenticate(AuthenticateRequest request);
 }

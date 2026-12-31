@@ -1,30 +1,30 @@
 ---
 type: task
 id: MC-008
-status: backlog
+status: review
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: mc008
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-008 as written for named instance types and tags at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-029]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
+files: [src/main/java/jc121f1/model/instance/**, src/main/java/jc121f1/services/instance/LaunchValidation.java, src/main/java/jc121f1/services/instance/InstanceServiceImpl.java, src/main/java/jc121f1/services/instance/compute/docker/DockerComputeBackend.java, src/main/java/jc121f1/services/instance/store/**, src/main/java/jc121f1/wbs/handlers/instance/InstanceV1.java, src/test/java/jc121f1/mc008/**]
+branch: codex/mc008
+base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
+worktree: /workspace/mc008
+handoff_commit: 3a29674862c62334ac7f8462ee23efc02a8b6df3
+handoff_record: "2026-12-31 137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 # Add tags and named instance types
 
@@ -48,13 +48,13 @@ Requires [MC-029](MC-029-launch-configuration.md) to be done. Preserve the exist
 - [ ] Record verification commands and results.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
 
 ## Blocker
 None.
 
 ## Handoff
-Pending.
+137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.

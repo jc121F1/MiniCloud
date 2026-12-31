@@ -18,7 +18,8 @@ public final class AuthorizationRules {
     }
 
     public boolean credentialAllowed(ActionDescriptor action) {
-        return !ownerOnly(action) && !AuthAction.GENERATE_CREDENTIAL.value().equals(action.value());
+        return !ownerOnly(action) && !AuthAction.CREATE_KEY_PAIR.value().equals(action.value())
+                && !AuthAction.GENERATE_CREDENTIAL.value().equals(action.value());
     }
 
     public boolean deletesOwner(ActionDescriptor action, ResourceReference resource, String ownerId) {

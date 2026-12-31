@@ -1,30 +1,30 @@
 ---
 type: task
 id: MC-015
-status: backlog
+status: review
 priority: P2
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: mc015
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-015 as written for restricted workload access keys and key pairs at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-004]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
+files: [src/main/java/jc121f1/services/auth/**, src/main/java/jc121f1/model/auth/**, src/main/java/jc121f1/wbs/handlers/auth/**, src/test/java/jc121f1/mc015/**]
+branch: codex/mc015
+base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
+worktree: /workspace/mc015
+handoff_commit: 805f13bb7d2cde17660e198717885b64f0785023
+handoff_record: "2026-12-31 Live synthetic users verified public-only listing, one-time creation, public key injection and immediate credential and session denial after revocation."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-31
 ---
 # Add access keys and key pairs
 
@@ -50,13 +50,13 @@ Extend the existing auth credentials and sessions; follow [the authorization des
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
 
 ## Blocker
 None.
 
 ## Handoff
-Pending.
+Live synthetic users verified public-only listing, one-time creation, public key injection and immediate credential and session denial after revocation. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.

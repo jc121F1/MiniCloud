@@ -1,30 +1,30 @@
 ---
 type: task
 id: MC-014
-status: backlog
+status: review
 priority: P2
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: mc014
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-014 as written for private networks and enforced default-deny security groups at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-009]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
-handoff_commit: ""
-handoff_record: ""
+files: [src/main/java/jc121f1/services/network/**, src/test/java/jc121f1/mc014/**]
+branch: codex/mc014
+base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
+worktree: /workspace/mc014
+handoff_commit: 0989fecb5da0f43a6bda1fcbd79ffaf06512d6a5
+handoff_record: "2026-12-31 Three backend tests and live Docker checks passed for direct denial, an explicit directed TCP grant, revocation, refused in-use deletion and bridge cleanup. No public ports."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-31
 ---
 # Add virtual networks and security groups
 
@@ -50,13 +50,13 @@ State authorization actions per [the authorization design](../authz-design.md) a
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
 
 ## Blocker
 None.
 
 ## Handoff
-Pending.
+Three backend tests and live Docker checks passed for direct denial, an explicit directed TCP grant, revocation, refused in-use deletion and bridge cleanup. No public ports. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.
