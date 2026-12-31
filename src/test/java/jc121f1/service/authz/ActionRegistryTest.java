@@ -77,9 +77,13 @@ class ActionRegistryTest {
     @Test
     void wildcards_are_exact_service_scoped_and_case_sensitive() {
         ActionRegistry registry = AuthorizationCatalogModule.actionRegistry();
-        for (String pattern : List.of("*", "*:Start", "instance:St*", "Instance:*", "instance:start", "storage:*")) {
+        for (String pattern : List.of("*", "*:Start", "instance:St*", "Instance:*", "instance:start", "unregistered:*")) {
             Assertions.assertThat(registry.expand(pattern)).as(pattern).isEmpty();
         }
+        Assertions.assertThat(registry.expand("storage:*")).extracting(ActionDescriptor::value)
+                .containsExactly("storage:AttachVolume", "storage:ManageVolumes");
+        Assertions.assertThat(registry.expand("network:*")).extracting(ActionDescriptor::value)
+                .containsExactly("network:JoinNetwork", "network:ManageNetworks");
         Assertions.assertThat(registry.expand("instance:Start"))
                 .containsExactly(ActionDescriptor.from(InstanceAction.START));
     }
