@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-016
-status: in_progress
+status: review
 priority: P2
 owner: coordinator
 assigned_to: coordinator
@@ -12,15 +12,15 @@ files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/services
 branch: codex/mc016
 base_commit: bba2f929fb43622a5dc59d739b69afc0b21c19d3
 worktree: /workspace/mc016
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: fb10e7580ade6d921b153a91d8c2e2fec287db97
+handoff_record: "2026-12-31 Integrated offline recovery. 39 focused passes and 685 local build passes with 31 skips. Checkstyle and SpotBugs main passed."
 integration_commit: ""
-verification_record: ""
+verification_record: "2026-12-31 Isolated XFS guest 52986074909 job 164056817360 passed source removal, restart, restored hashes and image marker, denial, replay and cleanup on fb10e758."
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: Implement and verify detached snapshots and stopped synthetic image recovery.
+next_action: Review isolated evidence and hosted checks before requesting scoped acceptance.
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -56,7 +56,11 @@ Coordinator owns integration, metadata, API and disposable test infrastructure. 
 None.
 
 ## Handoff
-Pending.
+2026-12-31 · Copy worker d7c1c18 and image worker 1e43624 returned ownership to the coordinator. Integrated as 2c3db9d and 36e3f73 with account reservations, lifecycle and instance store references, owner authorization, resource routes and tests. See [offline recovery](../recovery.md) for the API, failure cleanup, size limits and synthetic-only scope.
+
+Java 25 offline Gradle ran MC-016, MC-013, MC-037, MC-012, ActionRegistryTest and PolicyValidatorTest with disposable DynamoDB Local, unsupported rootless storage and synthetic Docker image capture enabled. All 39 passed including foreign lookup during owner capture. Full build passed with 685 passes and 31 skips. Local Docker verified image launch after source removal. Local rootless storage cannot demonstrate bounded restoration.
 
 ## Integration and acceptance
-Pending.
+Source integration and human acceptance pending.
+
+2026-12-31 · [Isolated guest](https://github.com/jc121F1/MiniCloud/actions/runs/52986074909/job/164056817360) on [test harness 6907ac69](https://github.com/jc121F1/MiniCloud/blob/6907ac69b0592f661b093f9ed0c8ce748532ed0c/.github/workflows/mc016-guest.yml) installed fb10e758 with both opt-ins on Docker 29.1.3 classic overlay2 with XFS project quotas. Deleted the source volume and instance, restarted Docker, metadata and controller, replayed requests and restored to a new volume. Deleted the snapshot before launching the replacement from the captured image. The image marker and SHA-256 of a 4 MiB synthetic payload and hidden file matched. Reservations survived restart, reached 192 MiB and returned to zero. The guest verified owner isolation, live capture refusal, deletion protection, rejection of a symlink and cleanup of the failed copy. No general-purpose or cross-host image qualification.
