@@ -32,7 +32,7 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get -o Acquire::Retries=2 update -qq
           mkdir -p /etc/docker
-          echo '{"debug":true}' >/etc/docker/daemon.json
+          echo '{"debug":true,"features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
           apt-get -o Acquire::Retries=2 install -y -qq docker.io docker-compose-v2 git curl
           systemctl start docker
           docker compose version >&3
@@ -61,6 +61,7 @@ jobs:
                     volumes=len(docker("volume","ls","-q").splitlines()),workspace=len(list(P.cwd().iterdir())),
                     metadata=home.exists(),gradle=(P.home()/".gradle/caches").exists(),
                     buildcache=int(cache["TotalCount"]) if cache["Type"]=="Build Cache" else -1)
+          print("STORE",docker("info","-f","{{.Driver}}"))
           print("BEFORE",json.dumps(cold))
           assert not any(cold.values()), "warm or unverifiable host"
           t=time.monotonic_ns()
@@ -97,6 +98,8 @@ jobs:
           def client(*args,url=None):
               env=dict(os.environ,MINICLOUD_EMAIL=mail,MINICLOUD_PASSWORD=pwd)
               if url: env["MINICLOUD_API_URL"]=url
+              if args[0]=="deploy" and args[1].name=="atlas":
+                  env["PYTHONPATH"]=str(work)
               r=sp.run(["python3","-B","client/minicloud.py",*args],capture_output=True,env=env)
               a=json.loads(r.stdout)
               mark("client",args[0],r.returncode,a.get("error"),a.get("requestId"))
@@ -109,6 +112,7 @@ jobs:
               row=report["instance"]
               port=row["assignedHostPort"]
               assert report["ready"] and row["readiness"]=="READY" and row["hostAddress"]=="127.0.0.1"
+              mark("identity",row["imageDigest"],docker("image","inspect","-f","{{.Id}}",pin),row["state"],row["readiness"],row["cpu"],row["memory"])
               assert row["imageDigest"]==config and docker("image","inspect","-f","{{.Id}}",pin)==config
               mark("ready",row["id"],port,config)
               rc,status=client("status",*args[1:])
@@ -130,9 +134,21 @@ jobs:
               assert install(mail)[:2]==(0,True)
               mark("signed_in")
               app=spec("atlas")
+              # Read only a successful API return code, never headers, payloads or identity.
+              (work/"sitecustomize.py").write_text("""
+          import sys,time,pathlib
+          def observe(frame,event,result):
+              if event=="return" and frame.f_code.co_name=="call" and frame.f_code.co_filename.endswith("/client/minicloud.py") and frame.f_back.f_code.co_name=="create" and result and result[0]==200:
+                  at=time.monotonic_ns()
+                  sys.setprofile(None)
+                  pathlib.Path(__file__).with_name("ack").write_text(str(at))
+          sys.setprofile(observe)
+          """)
               mark("deploy-start")
               rc,result=client("deploy",*app)
               assert rc==0
+              if (work/"ack").exists():
+                  print("ACK-ms",(int((work/"ack").read_text())-t)//1000000)
               clean(app,verify(app,result))
               mark("timed-end")
               assert ms()<900000
@@ -168,7 +184,7 @@ jobs:
           finally:
               for entry in output("journalctl","-u","docker","--no-pager","-g","images/create","-o","json").splitlines():
                   record=json.loads(entry)
-                  if "Calling POST" in record["MESSAGE"] and "images/create" in record["MESSAGE"]:
+                  if "images/create" in record["MESSAGE"]:
                       print("PULL-START-ms",(int(record["__REALTIME_TIMESTAMP"])*1000-wall)//1000000)
               for line in docker("events","--since",str(wall//1000000000),"--until",str(int(time.time())+1),"--filter","type=image","--filter","event=pull","--format","{{json .}}").splitlines():
                   e=json.loads(line)
