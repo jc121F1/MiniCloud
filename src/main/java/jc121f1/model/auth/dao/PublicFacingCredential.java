@@ -11,4 +11,8 @@ public record PublicFacingCredential(
         @OpenApiRequired String secret
 ) {
 
+    @Override
+    public String toString() {
+        return "PublicFacingCredential[credentialId=" + credentialId + "]";
+    }
 }

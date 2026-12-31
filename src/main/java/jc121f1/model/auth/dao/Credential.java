@@ -20,7 +20,7 @@ import java.time.Instant;
 public record Credential(
         @DynamoDbPartitionKey @OpenApiRequired String credentialId,
         // e.g. "svc_abc123" — public identifier
-        @OpenApiIgnore String secretHash,
+        @com.fasterxml.jackson.annotation.JsonIgnore @OpenApiIgnore String secretHash,
         // hashed secret, never store or serialize plaintext — hidden from API responses
         @OpenApiRequired String accountId,
         // Set from the authenticated user at creation; never reassigned by lifecycle updates.

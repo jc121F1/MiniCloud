@@ -23,7 +23,7 @@ public record Session(
         @OpenApiIgnore String subjectId,
         @OpenApiRequired SubjectType subjectType,
         @JsonIgnore
-        @OpenApiRequired
+        @OpenApiIgnore
         @EqualsAndHashCode.Exclude
         @JsonSerialize(using = TruncatedInstantSerializer.class)
         @JsonDeserialize(using = TruncatedInstantDeserializer.class)

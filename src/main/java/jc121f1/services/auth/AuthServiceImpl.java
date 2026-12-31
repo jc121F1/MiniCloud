@@ -16,6 +16,7 @@ import jc121f1.model.auth.api.request.TransferOwnershipRequest;
 import jc121f1.model.auth.dao.Account;
 import jc121f1.model.auth.dao.AuthenticatedSession;
 import jc121f1.model.auth.dao.Credential;
+import jc121f1.model.auth.dao.CredentialSummary;
 import jc121f1.model.auth.dao.PublicFacingCredential;
 import jc121f1.model.auth.dao.Session;
 import jc121f1.model.auth.dao.User;
@@ -351,6 +352,18 @@ public class AuthServiceImpl implements AuthService {
                 .subjectId(session.subjectId())
                 .subjectType(session.subjectType())
                 .build();
+    }
+
+    @Override
+    public List<CredentialSummary> listCredentials(AuthenticatedSession caller) {
+        String account = caller.accountId();
+        authorizationService.authorize(caller, AuthAction.LIST_CREDENTIALS,
+                resource(account, AuthResourceType.ACCOUNT, account));
+        return credentialStore.list().join().stream()
+                .filter(key -> account.equals(key.accountId()))
+                .map(key -> new CredentialSummary(key.credentialId(), key.createdByUserId(), key.revoked(),
+                        key.createdAt(), key.lastUsedAt()))
+                .toList();
     }
 
     @Override

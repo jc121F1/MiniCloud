@@ -4,6 +4,7 @@ import jc121f1.model.authz.ResourceType;
 
 public enum AuthResourceType implements ResourceType {
     ACCOUNT("account"),
+    KEY_PAIR("keypair"),
     USER("user"),
     CREDENTIAL("credential");
 

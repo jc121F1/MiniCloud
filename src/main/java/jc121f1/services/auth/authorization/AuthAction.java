@@ -9,6 +9,11 @@ public enum AuthAction implements ActionDefinition {
     CREATE_USER("CreateUser", AuthResourceType.ACCOUNT),
     DESCRIBE_USER("DescribeUser", AuthResourceType.USER),
     DELETE_USER("DeleteUser", AuthResourceType.USER),
+    LIST_CREDENTIALS("ListCredentials", AuthResourceType.ACCOUNT),
+    CREATE_KEY_PAIR("CreateKeyPair", AuthResourceType.ACCOUNT),
+    LIST_KEY_PAIRS("ListKeyPairs", AuthResourceType.ACCOUNT),
+    USE_KEY_PAIR("UseKeyPair", AuthResourceType.KEY_PAIR),
+    DELETE_KEY_PAIR("DeleteKeyPair", AuthResourceType.KEY_PAIR),
     GENERATE_CREDENTIAL("GenerateCredential", AuthResourceType.ACCOUNT),
     INVALIDATE_CREDENTIAL("InvalidateCredential", AuthResourceType.CREDENTIAL),
     TRANSFER_OWNERSHIP("TransferOwnership", AuthResourceType.ACCOUNT);
