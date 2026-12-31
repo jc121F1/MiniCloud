@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-012
-status: approved
+status: in_progress
 priority: P1
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
+owner: coordinator
+assigned_to: coordinator
+ecosystem: Codex
 approval_record: "2026-12-31 Jack approved MC-012 as written for per-account resource quotas at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-004, MC-008]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [docs/instance-extensions.md, src/main/java/jc121f1/model/instance/dao/Instance.java, src/main/java/jc121f1/services/instance/InstanceServiceImpl.java, src/main/java/jc121f1/services/instance/quota/AccountQuota.java, src/main/java/jc121f1/services/instance/quota/QuotaExceededException.java, src/main/java/jc121f1/services/instance/store/nosql/DynamoDbInstanceStore.java, src/main/java/jc121f1/wbs/exceptions/MiniCloudExceptionMapper.java, src/main/java/jc121f1/wbs/handlers/instance/InstanceV1Errors.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/test/java/jc121f1/mc012/AccountQuotaTest.java, src/test/java/jc121f1/mc012/QuotaLifecycleTest.java]
+branch: codex/mc012-compute
+base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
+worktree: /workspace/mc012
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,7 +20,7 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "MC-008 accepted. Record the compute quota assignment against merged main before dispatch."
+next_action: Revalidate admission and lifecycle accounting on accepted main.
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -51,7 +51,7 @@ Account identity from [the authorization design](../authz-design.md). Concurrent
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+Coordinator owns the paths above and a disposable loopback DynamoDB Local for tests. Compute only.
 
 ## Blocker
 None.
