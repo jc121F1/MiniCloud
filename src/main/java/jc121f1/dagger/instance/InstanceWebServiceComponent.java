@@ -18,6 +18,10 @@ import javax.inject.Singleton;
 @Component(modules = {InstanceServiceModule.class, AuthServiceModule.class,
         ServiceModule.class, EnvironmentModule.class})
 public interface InstanceWebServiceComponent extends WebServiceComponent, InstanceWebServiceHandlers, AuthHandlers {
+    jc121f1.services.authz.audit.AuditJournal auditJournal();
+    jc121f1.services.authz.AuthorizationService authorization();
+    jc121f1.services.instance.metrics.UsageReader usageReader();
+
     InstanceServiceImpl managedInstanceService();
 
     ComputeBackend computeBackend();

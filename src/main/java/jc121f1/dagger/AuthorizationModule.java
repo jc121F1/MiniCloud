@@ -7,7 +7,7 @@ import jc121f1.services.authz.PolicyService;
 import jc121f1.services.authz.audit.AuditedAuthorizationService;
 import jc121f1.services.authz.audit.AuditedPolicyService;
 import jc121f1.services.authz.audit.AuthorizationAuditSink;
-import jc121f1.services.authz.audit.LoggingAuthorizationAuditSink;
+import jc121f1.services.authz.audit.AuditJournal;
 
 import javax.inject.Singleton;
 
@@ -23,5 +23,5 @@ public abstract class AuthorizationModule {
 
     @Binds
     @Singleton
-    public abstract AuthorizationAuditSink authorizationAuditSink(LoggingAuthorizationAuditSink sink);
+    public abstract AuthorizationAuditSink authorizationAuditSink(AuditJournal sink);
 }

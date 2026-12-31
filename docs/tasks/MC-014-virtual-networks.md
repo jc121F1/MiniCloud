@@ -4,14 +4,14 @@ id: MC-014
 status: in_progress
 priority: P2
 owner: coordinator
-assigned_to: coordinator
+assigned_to: mc014
 ecosystem: Codex
 approval_record: "2026-12-31 Jack approved MC-014 as written for private networks and enforced default-deny security groups at 01:17:42 ET. Cloud only. No production deployment or acceptance."
 depends_on: [MC-009]
 files: [src/main/java/jc121f1/services/network/**, src/test/java/jc121f1/mc014/**]
-branch: codex/approved-lanes
+branch: codex/mc014
 base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
-worktree: /workspace/mcb
+worktree: /workspace/mc014
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""

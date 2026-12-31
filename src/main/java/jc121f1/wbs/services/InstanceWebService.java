@@ -54,11 +54,16 @@ public class InstanceWebService extends WebService {
                 get(rootHandler);
                 get("health", health::handle, PlatformHealth.Probe.LOCAL);
 
+                get("v1/audit", ctx -> ctx.header("Cache-Control", "no-store").json(component.auditJournal().query(
+                        component.authorization(), jc121f1.model.auth.AuthContext.require(ctx),
+                        ctx.queryParam("from"), ctx.queryParam("through"))));
                 path("v1/instances", () -> {
                     get(handlers::listV1);
                     post(InstanceV1Errors.withHttpErrors(handlers::createV1));
                     get("{instanceId}", handlers::getV1);
                     get("{instanceId}/diagnostics", handlers::diagnoseV1);
+                    get("{instanceId}/metrics", ctx -> ctx.header("Cache-Control", "no-store").json(
+                            component.usageReader().read(jc121f1.model.auth.AuthContext.require(ctx), ctx.pathParam("instanceId"))));
                     post("{instanceId}/start", InstanceV1Errors.withHttpErrors(handlers::startV1));
                     post("{instanceId}/stop", InstanceV1Errors.withHttpErrors(handlers::stopV1));
                     delete("{instanceId}", InstanceV1Errors.withHttpErrors(handlers::deleteV1));

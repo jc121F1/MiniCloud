@@ -217,7 +217,7 @@ class AuthorizationAuditTest {
     void production_bindings_resolve_both_audited_entry_points() {
         AuditComponent component = DaggerAuthorizationAuditTest_AuditComponent.factory().create(
                 Mockito.mock(AccountStore.class), Mockito.mock(UserStore.class), Mockito.mock(CredentialStore.class),
-                policies, Clock.fixed(NOW, ZoneOffset.UTC));
+                policies, Clock.fixed(NOW, ZoneOffset.UTC), Mockito.mock(software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient.class));
         Assertions.assertThat(component.authorization()).isInstanceOf(AuditedAuthorizationService.class);
         Assertions.assertThat(component.management()).isInstanceOf(AuditedPolicyService.class);
     }
@@ -242,7 +242,7 @@ class AuthorizationAuditTest {
         interface Factory {
             AuditComponent create(@BindsInstance AccountStore accounts, @BindsInstance UserStore users,
                                   @BindsInstance CredentialStore credentials, @BindsInstance PolicyStore policies,
-                                  @BindsInstance Clock clock);
+                                  @BindsInstance Clock clock, @BindsInstance software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient db);
         }
     }
 }
