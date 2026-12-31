@@ -295,12 +295,49 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
 
     }
 
+    public AttachmentCatalog.Entry captureImage(AuthenticatedSession caller, String source, String token) {
+        requireOpen();
+        if (attachments == null || !(computeBackend instanceof DockerComputeBackend docker)
+                || !source.matches("i-[a-f0-9-]{36}")) {
+            throw new ValidationException("Unsupported image capture");
+        }
+        return attachments.derive(caller, AttachmentCatalog.Kind.IMAGE, source, token, () -> {
+            // Replay does not need the source. A new request must establish ownership before exclusion.
+            stoppedSource(caller, source);
+            return id -> {
+                activity.beginCapture(source);
+                try {
+                    return docker.customImages().capture(stoppedSource(caller, source), id);
+                } finally {
+                    activity.endCapture(source);
+                }
+            };
+        });
+    }
+
+    private Instance stoppedSource(AuthenticatedSession caller, String source) {
+        Instance row = instanceStore.get(source, true).join()
+                .filter(record -> caller.accountId().equals(record.accountId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Instance unavailable"));
+        authorize(caller, InstanceAction.DESCRIBE, row);
+        if (row.state() != InstanceState.STOPPED) {
+            throw new ConflictException("Stop the source before capture");
+        }
+        return row;
+    }
+
     @Override
     public Instance create(AuthenticatedSession caller, CreateInstanceRequest request) {
         Objects.requireNonNull(caller, "caller");
         requireOpen();
         authorizationService.authorize(caller, InstanceAction.CREATE, accountResource(caller.accountId()));
         validateRequest(request);
+        if (AttachmentCatalog.custom(request.image())) {
+            if (attachments == null || !(computeBackend instanceof DockerComputeBackend)) {
+                throw new ValidationException("Local images unavailable");
+            }
+            attachments.manage(caller, AttachmentCatalog.Kind.IMAGE);
+        }
         if (request.instanceType() != null && (request.cpu() != null || request.memory() != null)) {
             throw new ValidationException("Choose instanceType or explicit cpu and memory",
                     List.of(new jc121f1.common.validation.FieldViolation("instanceType", "conflict")));
@@ -443,12 +480,19 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 publicKey = keyPairs.publicKeyForLaunch(caller, request.keyPairId());
             }
         }
-        String image = images.select(request.image());
+        boolean custom = AttachmentCatalog.custom(request.image());
+        String image = custom ? request.image() : images.select(request.image());
         if (computeBackend instanceof DockerComputeBackend docker) {
             docker.validateLimits(request.cpu(), request.memory());
         }
         String digest = null;
-        if (computeBackend instanceof ImageResolver resolver) {
+        if (custom && computeBackend instanceof DockerComputeBackend docker) {
+            String id = AttachmentCatalog.imageId(image);
+            digest = attachments.imagePin(caller, id);
+            if (!digest.equals(docker.customImages().resolve(id))) {
+                throw new ConflictException("Captured image identity changed");
+            }
+        } else if (computeBackend instanceof ImageResolver resolver) {
             digest = Objects.requireNonNull(resolver.resolveImage(image), "Missing image digest");
         } else if (request.image() != null || !Instance.LEGACY_IMAGE.equals(image)) {
             throw new ValidationException("Backend does not support image selection");

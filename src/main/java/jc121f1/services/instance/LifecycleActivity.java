@@ -10,11 +10,26 @@ import java.util.Set;
 /** Exclude live operations from the entire snapshot window, including asynchronous completions. */
 final class LifecycleActivity {
     private final Map<String, Integer> active = new HashMap<>();
+    private final Set<String> capturing = new HashSet<>();
     private Set<String> excluded;
     private String repairing;
 
+    synchronized void beginCapture(String id) {
+        if (active.containsKey(id)) {
+            throw new ConflictException("Instance operation in progress");
+        }
+        enter(id);
+        capturing.add(id);
+    }
+
+    synchronized void endCapture(String id) {
+        capturing.remove(id);
+        leave(id);
+    }
+
+
     synchronized void enter(String id) {
-        if (id.equals(repairing)) {
+        if (id.equals(repairing) || capturing.contains(id)) {
             throw new ConflictException("Instance reconciliation in progress");
         }
         active.merge(id, 1, Integer::sum);

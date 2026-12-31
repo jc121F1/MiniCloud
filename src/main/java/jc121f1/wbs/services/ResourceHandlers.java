@@ -86,6 +86,76 @@ public final class ResourceHandlers {
         ctx.json(component.catalog().list(AuthContext.require(ctx), Kind.VOLUME));
     }
 
+    @OpenApi(operationId = "createSnapshot", path = "/v1/snapshots/{source}/{token}", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "token", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
+    public void createSnapshot(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        ctx.json(component.catalog().derive(caller, Kind.SNAPSHOT,
+                ctx.pathParam("source"), ctx.pathParam("token"), null));
+    }
+
+    @OpenApi(operationId = "snapshots", path = "/v1/snapshots", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry[].class)))
+    public void snapshots(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        ctx.header("Cache-Control", "no-store").json(component.catalog().list(caller, Kind.SNAPSHOT));
+    }
+
+    @OpenApi(operationId = "deleteSnapshot", path = "/v1/snapshots/{id}", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteSnapshot(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        component.catalog().delete(caller, Kind.SNAPSHOT, ctx.pathParam("id"));
+        ctx.status(204);
+    }
+
+    @OpenApi(operationId = "createImage", path = "/v1/images/{source}/{token}", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "token", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
+    public void createImage(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        ctx.json(component.managedInstanceService().captureImage(caller,
+                ctx.pathParam("source"), ctx.pathParam("token")));
+    }
+
+    @OpenApi(operationId = "images", path = "/v1/images", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry[].class)))
+    public void images(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        ctx.header("Cache-Control", "no-store").json(component.catalog().list(caller, Kind.IMAGE));
+    }
+
+    @OpenApi(operationId = "deleteImage", path = "/v1/images/{id}", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void deleteImage(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        component.catalog().delete(caller, Kind.IMAGE, ctx.pathParam("id"),
+                id -> new jc121f1.services.volume.DockerImages(component.dockerClient()).delete(id));
+        ctx.status(204);
+    }
+
+    @OpenApi(operationId = "createRestore", path = "/v1/restores/{source}/{token}", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "token", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Entry.class)))
+    public void createRestore(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        ctx.json(component.catalog().derive(caller, Kind.VOLUME,
+                ctx.pathParam("source"), ctx.pathParam("token"), null));
+    }
+
     @OpenApi(operationId = "storageUsage", path = "/v1/storage", methods = HttpMethod.GET,
             responses = @OpenApiResponse(status = "200", content = @OpenApiContent(
                     from = jc121f1.services.volume.AttachmentCatalog.Storage.class)))

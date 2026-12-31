@@ -13,7 +13,8 @@ public final class AuthorizationRules {
     public AuthorizationRules() { }
 
     public boolean ownerOnly(ActionDescriptor action) {
-        return ServiceId.AUTHZ.value().equals(action.service())
+        return jc121f1.services.volume.AttachmentAction.RECOVERY.value().equals(action.value())
+                || ServiceId.AUTHZ.value().equals(action.service())
                 || AuthAction.TRANSFER_OWNERSHIP.value().equals(action.value());
     }
 

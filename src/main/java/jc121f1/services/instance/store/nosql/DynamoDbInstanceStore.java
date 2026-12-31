@@ -210,6 +210,10 @@ public final class DynamoDbInstanceStore extends DynamoDbStore<Instance> impleme
 
     private static List<TransactWriteItem> attachments(List<TransactWriteItem> writes, Instance instance, boolean attach) {
         var all = new java.util.ArrayList<>(writes);
+        if (AttachmentCatalog.custom(instance.image())) {
+            all.add(AttachmentCatalog.change(instance.accountId(), AttachmentCatalog.Kind.IMAGE,
+                    AttachmentCatalog.imageId(instance.image()), attach));
+        }
         if (instance.volumeId() != null) {
             all.add(AttachmentCatalog.change(instance.accountId(), AttachmentCatalog.Kind.VOLUME, instance.volumeId(), attach));
         }

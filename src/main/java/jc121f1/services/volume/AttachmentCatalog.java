@@ -14,7 +14,11 @@ import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
@@ -22,12 +26,13 @@ import java.util.concurrent.CompletionException;
 import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.fromN;
 import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.fromS;
 
-/** Attachment counts change only in the transaction inserting or deleting the instance row. */
+/** Reference counts and storage reservations change atomically with their dependent rows. */
 @Singleton
 public final class AttachmentCatalog {
     static final long VOLUME_BYTES = 64L * 1024 * 1024;
     private static final long LIMIT = 8 * VOLUME_BYTES;
     private static final String CAPACITY = "capacityBytes";
+    private static final String LOCAL = "mc://";
     private static final String TABLE = "MiniCloudAttachments";
     private final DynamoDbAsyncClient db;
     private final VolumeBackend volumes;
@@ -40,6 +45,8 @@ public final class AttachmentCatalog {
     public record Storage(long limitBytes, long reservedBytes, long legacyVolumes) { }
 
     public enum Kind {
+        SNAPSHOT("snap-", AttachmentAction.RECOVERY, null, InstanceResourceType.ACCOUNT),
+        IMAGE("img-", AttachmentAction.RECOVERY, null, InstanceResourceType.ACCOUNT),
         VOLUME("vol-", AttachmentAction.MANAGE_VOLUMES, AttachmentAction.ATTACH_VOLUME, InstanceResourceType.VOLUME),
         NETWORK("n-", AttachmentAction.MANAGE_NETWORKS, AttachmentAction.JOIN_NETWORK, InstanceResourceType.NETWORK);
 
@@ -94,13 +101,18 @@ public final class AttachmentCatalog {
     public Storage storage(AuthenticatedSession caller) {
         var entries = list(caller, Kind.VOLUME);
         long legacy = entries.stream().filter(entry -> entry.capacityBytes() == null).count();
-        long reserved = entries.stream().filter(entry -> entry.capacityBytes() != null)
-                .mapToLong(Entry::capacityBytes).sum();
+        var counter = read(caller.accountId(), "storage");
+        long reserved = counter.isEmpty() ? 0 : Long.parseLong(counter.get("reservedBytes").n());
         return new Storage(LIMIT, reserved, legacy);
     }
 
-    // The counter is outside both resource prefixes. Resource and counter always commit together.
-    private void allocate(String account, Map<String, AttributeValue> item, boolean reserve) {
+    private Map<String, AttributeValue> read(String account, String id) {
+        return db.getItem(g -> g.tableName(TABLE).consistentRead(true).key(key(account, id))).join().item();
+    }
+
+    // The counter is outside all resource prefixes. Resource and counter always commit together.
+    private void allocate(String account, Map<String, AttributeValue> item, boolean reserve,
+                          List<TransactWriteItem> related) {
         var change = TransactWriteItem.builder().update(u -> u.tableName(TABLE).key(key(account, "storage"))
                 .conditionExpression(reserve ? "attribute_not_exists(rid) OR reservedBytes <= :bound"
                         : "reservedBytes >= :bound")
@@ -114,8 +126,15 @@ public final class AttachmentCatalog {
                         .conditionExpression("phase = :deleting AND capacityBytes = :size")
                         .expressionAttributeValues(Map.of(":deleting", fromS("DELETING"),
                                 ":size", fromN(Long.toString(VOLUME_BYTES))))).build();
+        var writes = new ArrayList<>(related);
+        writes.add(resource);
+        writes.add(change);
+        transact(writes);
+    }
+
+    private void transact(List<TransactWriteItem> writes) {
         try {
-            db.transactWriteItems(t -> t.transactItems(resource, change)).join();
+            db.transactWriteItems(t -> t.transactItems(writes)).join();
         } catch (CompletionException failure) {
             if (failure.getCause() instanceof software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException) {
                 throw new ConflictException("Storage quota exhausted or reservation changed. Check storage usage and retry");
@@ -124,7 +143,110 @@ public final class AttachmentCatalog {
         }
     }
 
+
+    public static boolean custom(String image) {
+        return image != null && image.startsWith(LOCAL);
+    }
+
+    public static String imageId(String image) {
+        String id = image.substring(LOCAL.length());
+        validate(Kind.IMAGE, id);
+        return id;
+    }
+
+    public String imagePin(AuthenticatedSession caller, String id) {
+        manage(caller, Kind.IMAGE);
+        validate(Kind.IMAGE, id);
+        initialize();
+        volumes.requireRecoverySupport();
+        var row = read(caller.accountId(), id);
+        if (!fromS("AVAILABLE").equals(row.get("phase")) || !row.containsKey("capturePin")) {
+            throw new ResourceNotFoundException("Image unavailable");
+        }
+        return row.get("capturePin").s();
+    }
+
+    // Reserve a unique destination and its request token before any Docker work. A pending
+    // copy holds the source exclusively until publication or confirmed destination cleanup.
+    public Entry derive(AuthenticatedSession caller, Kind target, String source, String token,
+                        java.util.function.Supplier<Function<String, String>> prepare) {
+        manage(caller, Kind.SNAPSHOT);
+        if (target == Kind.NETWORK || token == null || !token.matches("[A-Za-z0-9_-]{1,64}")) {
+            throw new jc121f1.services.instance.exceptions.ValidationException("Supply a valid recovery request token");
+        }
+        volumes.requireRecoverySupport();
+        initialize();
+        String account = caller.accountId();
+        String request = "request-" + token;
+        var previous = read(account, request);
+        if (!previous.isEmpty()) {
+            String existing = previous.get("requestDestination").s();
+            if (!existing.startsWith(target.prefix) || !fromS(source).equals(previous.get("origin"))) {
+                throw new ConflictException("Recovery token already used for a different request");
+            }
+            var row = read(account, existing);
+            if (!fromS("AVAILABLE").equals(row.get("phase"))) {
+                throw new ConflictException("Recovery incomplete. Inspect and delete the unused reservation");
+            }
+            int refs = Integer.parseInt(row.get("refs").n());
+            return new Entry(existing, refs == 0 ? "AVAILABLE" : "IN_USE", refs, VOLUME_BYTES);
+        }
+        if (storage(caller).legacyVolumes() != 0) {
+            throw new ConflictException("Unbounded legacy volumes require migration");
+        }
+        var capture = target == Kind.IMAGE ? prepare.get() : null;
+        String id = target.prefix + UUID.randomUUID();
+        var item = new HashMap<>(key(account, id));
+        item.put("refs", fromN("0"));
+        item.put("phase", fromS("CREATING"));
+        item.put(CAPACITY, fromN(Long.toString(VOLUME_BYTES)));
+        item.put("requestKey", fromS(request));
+        var marker = new HashMap<>(key(account, request));
+        marker.put("requestDestination", fromS(id));
+        marker.put("origin", fromS(source));
+        var related = new ArrayList<TransactWriteItem>();
+        related.add(TransactWriteItem.builder().put(p -> p.tableName(TABLE).item(marker)
+                .conditionExpression("attribute_not_exists(rid)")).build());
+        if (target != Kind.IMAGE) {
+            validate(target == Kind.VOLUME ? Kind.SNAPSHOT : Kind.VOLUME, source);
+            related.add(copyLock(account, source, true));
+            item.put("copySource", fromS(source));
+        }
+        provisioning.add(id);
+        try {
+            allocate(account, item, true, related);
+            var values = new HashMap<>(Map.of(":old", fromS("CREATING"), ":new", fromS("AVAILABLE")));
+            var publish = new ArrayList<TransactWriteItem>();
+            if (target == Kind.IMAGE) {
+                values.put(":pin", fromS(capture.apply(id)));
+            } else {
+                volumes.create(id);
+                volumes.copy(source, id);
+                publish.add(copyLock(account, source, false));
+            }
+            publish.add(TransactWriteItem.builder().update(u -> u.tableName(TABLE).key(key(account, id))
+                    .conditionExpression("phase = :old").expressionAttributeValues(values)
+                    .updateExpression(target == Kind.IMAGE ? "SET phase = :new, capturePin = :pin"
+                            : "SET phase = :new REMOVE copySource")).build());
+            transact(publish);
+            return new Entry(id, "AVAILABLE", 0, VOLUME_BYTES);
+        } finally {
+            provisioning.remove(id);
+        }
+    }
+
+    private static TransactWriteItem copyLock(String account, String id, boolean acquire) {
+        return TransactWriteItem.builder().update(u -> u.tableName(TABLE).key(key(account, id))
+                .conditionExpression("phase = :ready AND refs = :old AND capacityBytes = :size")
+                .updateExpression("SET refs = :new")
+                .expressionAttributeValues(Map.of(":ready", fromS("AVAILABLE"), ":size", fromN(Long.toString(VOLUME_BYTES)),
+                        ":old", fromN(acquire ? "0" : "1"), ":new", fromN(acquire ? "1" : "0")))).build();
+    }
+
     public Entry create(AuthenticatedSession caller, Kind kind) {
+        if (kind != Kind.VOLUME && kind != Kind.NETWORK) {
+            throw new IllegalArgumentException("Use a recovery request");
+        }
         manage(caller, kind);
         initialize();
         String id = kind.prefix + UUID.randomUUID();
@@ -140,7 +262,7 @@ public final class AttachmentCatalog {
                     throw new ConflictException("Unbounded legacy volumes require migration before allocation");
                 }
                 item.put(CAPACITY, fromN(Long.toString(VOLUME_BYTES)));
-                allocate(caller.accountId(), item, true);
+                allocate(caller.accountId(), item, true, List.of());
                 volumes.create(id);
             } else {
                 db.putItem(p -> p.tableName(TABLE).item(item).conditionExpression("attribute_not_exists(rid)")).join();
@@ -176,6 +298,12 @@ public final class AttachmentCatalog {
     }
 
     public void delete(AuthenticatedSession caller, Kind kind, String id) {
+        delete(caller, kind, id, ignored -> {
+            throw new ConflictException("Image backend unavailable");
+        });
+    }
+
+    public void delete(AuthenticatedSession caller, Kind kind, String id, Consumer<String> deleteImage) {
         manage(caller, kind);
         validate(kind, id);
         initialize();
@@ -194,10 +322,24 @@ public final class AttachmentCatalog {
             }
             throw error;
         }
-        if (kind == Kind.VOLUME) {
-            volumes.delete(id);
+        if (kind != Kind.NETWORK) {
+            if (kind == Kind.IMAGE) {
+                deleteImage.accept(id);
+            } else {
+                volumes.delete(id);
+            }
             if (deleting.containsKey(CAPACITY)) {
-                allocate(caller.accountId(), key, false);
+                var related = new ArrayList<TransactWriteItem>();
+                if (deleting.containsKey("copySource")) {
+                    related.add(copyLock(caller.accountId(), deleting.get("copySource").s(), false));
+                }
+                if (deleting.containsKey("requestKey")) {
+                    related.add(TransactWriteItem.builder().delete(d -> d.tableName(TABLE)
+                            .key(key(caller.accountId(), deleting.get("requestKey").s()))
+                            .conditionExpression("requestDestination = :id")
+                            .expressionAttributeValues(Map.of(":id", fromS(id)))).build());
+                }
+                allocate(caller.accountId(), key, false, related);
                 return;
             }
         }
