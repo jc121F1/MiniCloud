@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-039
-status: review
+status: done
 priority: P1
 owner: coordinator
 assigned_to: coordinator
@@ -14,13 +14,13 @@ base_commit: 56b42e63abba023cebf52cd0b609e52f434d6f0e
 worktree: /workspace/replace
 handoff_commit: dc6d7c495b00eadde908acd10f7bf9184100ffde
 handoff_record: "2026-12-31 Focused Gradle 42 passed. Full offline build 632 passed, 91 skipped. Checkstyle and SpotBugs main passed."
-integration_commit: ""
+integration_commit: 615d9886014a5f9d08a5b61dccb3423d70cd1af1
 verification_record: "2026-12-31 Guest 52994259957 job 164084303354 verified same private relay, restored checksum, isolation, two daemon restarts, revocation and zero reservations."
-acceptance_record: ""
-worktree_cleanup_record: ""
+acceptance_record: "2026-12-31 Jack accepted explicit per-grant replacement at 11:13 ET on Docker 29.1.3 classic overlay2 with XFS project quotas only."
+worktree_cleanup_record: "2026-12-31 Prior session ended at a clean checkpoint. /workspace/replace is absent. Remote codex/replace retained at 4d0a942f, identical tree to main at 615d9886."
 blocker: ""
 blocker_owner: ""
-next_action: Review the scoped per-grant result and hosted checks before owner acceptance.
+next_action: ""
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-31
@@ -41,9 +41,9 @@ General DNS, balancing, multi-host operation and 0.2 acceptance.
 MC-014 and MC-016. Follow the [authorization design](../authz-design.md).
 
 ## Acceptance criteria
-- [ ] Only the owner can transfer an existing grant. Names alone confer no authority.
-- [ ] No simultaneous old and new access. Reject unready targets and preserve revocation across replay.
-- [ ] Verify private access, denial, restart, recovery, quotas and cleanup in an isolated guest.
+- [x] Only the owner can transfer an existing grant. Names alone confer no authority.
+- [x] No simultaneous old and new access. Reject unready targets and preserve revocation across replay.
+- [x] Verify private access, denial, restart, recovery, quotas and cleanup in an isolated guest.
 
 ## Assignment
 Coordinator owns source, checks and the isolated test branch codex/replace-isolated at /workspace/replace-isolated.
@@ -64,4 +64,6 @@ Java 25 offline Gradle ran MC-014, MC-039, ActionRegistryTest, PolicyValidatorTe
 - The pending handoff survived Docker restart. After transfer, a control and metadata restart preserved three workloads, one relay, three bridges and two volumes. A second daemon restart left the relay closed until the owner repeated the transfer. Reservations matched three CPUs, 192 MiB memory and 128 MiB storage. Cleanup left no matching resources or reservations.
 - This is one directed rule at a time. Readiness covers Docker health when present and TCP at relay startup. No continuous application health guarantee. This synthetic same-host trial used Docker probes. Clean-host recovery and broader 0.2 qualification remain open.
 
-Source merge and owner acceptance pending.
+Jack accepted this same-host, per-grant replacement on 2026-12-31 at 11:13 ET for Docker 29.1.3 classic overlay2 with XFS project quotas only. This does not qualify 0.2 or production use.
+
+[PR #99](https://github.com/jc121F1/MiniCloud/pull/99) merged at 615d9886 with the same tree as 4d0a942f. The prior session ended at a clean checkpoint. On 2026-12-31 the worker checkout was absent and remote `codex/replace` remained at 4d0a942f.
