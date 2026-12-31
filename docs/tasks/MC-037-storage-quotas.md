@@ -8,7 +8,7 @@ assigned_to: coordinator
 ecosystem: Codex
 approval_record: "2026-12-31 Jack approved MC-037 and implementation at 08:46 ET for hard per-volume limits, account limits including retained storage, visible usage and concurrent allocation and recovery checks."
 depends_on: [MC-013]
-files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java, src/test/java/jc121f1/mc037/**, docs/storage-quotas.md, docs/instance-extensions.md, scripts/check-volume-limit.sh]
+files: [src/main/java/jc121f1/services/volume/**, src/test/java/jc121f1/mc037/**, docs/storage-quotas.md, scripts/check-volume-limit.sh]
 branch: codex/mc037
 base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
 worktree: /workspace/mc037
@@ -44,6 +44,7 @@ Requires accepted MC-013. Preserve exclusive attachment and account isolation.
 
 ## Assignment
 Coordinator owns the paths above and disposable local test resources.
+2026-12-31 · Shared integration closed at 3894c95 after #94 merged. The coordinator reconciled src/main/java/jc121f1/wbs/services/ResourceHandlers.java, src/main/java/jc121f1/wbs/services/InstanceWebService.java and docs/instance-extensions.md serially. These three paths are returned and excluded from ongoing exclusive edits. MC-012 remains in owner review.
 
 ## Blocker
 Positive disk qualification needs a Docker volume root with project quotas.
