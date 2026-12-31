@@ -60,7 +60,7 @@ public final class DynamoDbUserStore extends DynamoDbStore<User> implements User
 
     @Override
     public CompletableFuture<User> findByEmail(String email) {
-        return this.queryByIndex(USER_EMAIL_INDEX, email).thenApply(List::getFirst);
+        return this.queryByIndex(USER_EMAIL_INDEX, email).thenApply(rows -> rows.isEmpty() ? null : rows.getFirst());
     }
 
     @Override
