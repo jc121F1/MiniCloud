@@ -75,6 +75,9 @@ public class InstanceWebService extends WebService {
                 String grant = "v1/networks/{id}/tcp/{source}/{target}/{port}";
                 post(grant, resources::allow);
                 delete(grant, resources::revoke);
+                post(grant + "/suspend", resources::suspend);
+                delete(grant + "/suspend", resources::cancel);
+                post(grant + "/replace/{replacement}", resources::replace);
                 path("v1/instances", () -> {
                     get(handlers::listV1);
                     post(InstanceV1Errors.withHttpErrors(handlers::createV1));

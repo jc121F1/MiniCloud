@@ -17,6 +17,9 @@ import jc121f1.services.instance.exceptions.ResourceNotFoundException;
 import jc121f1.services.instance.exceptions.ValidationException;
 import jc121f1.services.instance.metrics.UsageReader;
 import jc121f1.services.network.PrivateNetworks;
+import jc121f1.model.instance.InstanceState;
+import jc121f1.services.instance.exceptions.ConflictException;
+import jc121f1.services.volume.AttachmentAction;
 import jc121f1.services.volume.AttachmentCatalog.Entry;
 import jc121f1.services.volume.AttachmentCatalog.Kind;
 
@@ -223,6 +226,71 @@ public final class ResourceHandlers {
         String target = endpoint(ctx, "target");
         var networks = new PrivateNetworks(component.dockerClient());
         ctx.json(Map.of("host", networks.allow(ctx.pathParam("id"), source, target, port(ctx))));
+    }
+
+    private PrivateNetworks replacementOwner(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        component.authorization().authorize(caller, AttachmentAction.REPLACE,
+                ResourceReference.of(AttachmentAction.REPLACE.service(), caller.accountId(),
+                        InstanceResourceType.ACCOUNT, caller.accountId()));
+        if (!ctx.pathParam("target").matches("i-[a-zA-Z0-9-]{1,48}")) {
+            throw new ValidationException("Invalid private endpoint");
+        }
+        return new PrivateNetworks(component.dockerClient());
+    }
+
+    @OpenApi(operationId = "suspendEndpoint", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}/suspend", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "target", required = true),
+                    @OpenApiParam(name = "port", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Map.class)))
+    public void suspend(Context ctx) {
+        var networks = replacementOwner(ctx);
+        ctx.json(Map.of("host", networks.suspend(ctx.pathParam("id"), endpoint(ctx, "source"),
+                endpoint(ctx, "target"), port(ctx))));
+    }
+
+    @OpenApi(operationId = "cancelEndpoint", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}/suspend", methods = HttpMethod.DELETE,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "target", required = true),
+                    @OpenApiParam(name = "port", required = true)},
+            responses = @OpenApiResponse(status = "204"))
+    public void cancel(Context ctx) {
+        var networks = replacementOwner(ctx);
+        networks.cancel(ctx.pathParam("id"), endpoint(ctx, "source"), ctx.pathParam("target"), port(ctx));
+        ctx.status(204);
+    }
+
+    @OpenApi(operationId = "replaceEndpoint", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}/replace/{replacement}", methods = HttpMethod.POST,
+            pathParams = {@OpenApiParam(name = "id", required = true),
+                    @OpenApiParam(name = "source", required = true),
+                    @OpenApiParam(name = "target", required = true),
+                    @OpenApiParam(name = "port", required = true), @OpenApiParam(name = "replacement", required = true)},
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Map.class)))
+    public void replace(Context ctx) {
+        var networks = replacementOwner(ctx);
+        String source = endpoint(ctx, "source");
+        String old = ctx.pathParam("target");
+        String next = endpoint(ctx, "replacement");
+        if (source.equals(next)) {
+            throw new ValidationException("Expected a distinct replacement");
+        }
+        ctx.json(Map.of("host", networks.replace(ctx.pathParam("id"), source, old, port(ctx), next, () -> {
+            if (component.instanceStore().get(old, true).join().isPresent()) {
+                throw new ConflictException("Delete the suspended target before replacement");
+            }
+            for (String id : java.util.List.of(source, next)) {
+                var instance = component.instanceStore().get(id, true).join().orElseThrow(
+                        () -> new ResourceNotFoundException("Unknown endpoint"));
+                if (instance.state() != InstanceState.RUNNING || !ctx.pathParam("id").equals(instance.networkId())
+                        || !AuthContext.require(ctx).accountId().equals(instance.accountId())) {
+                    throw new ConflictException("Both private endpoints must be running");
+                }
+            }
+        })));
     }
 
     @OpenApi(operationId = "revoke", path = "/v1/networks/{id}/tcp/{source}/{target}/{port}", methods = HttpMethod.DELETE,

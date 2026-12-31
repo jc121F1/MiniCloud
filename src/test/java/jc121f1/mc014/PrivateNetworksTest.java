@@ -84,6 +84,9 @@ class PrivateNetworksTest {
         endpoint("i-two");
         Mockito.when(docker.inspectImageCmd("eclipse-temurin:25-jdk").exec().getId()).thenReturn(IMAGE);
         var relay = Mockito.mock(InspectContainerResponse.class, Mockito.RETURNS_DEEP_STUBS);
+        Mockito.when(docker.inspectContainerCmd(Mockito.startsWith("mc-held-")).exec()).thenThrow(NotFoundException.class);
+        Mockito.when(docker.listContainersCmd().withShowAll(true).withLabelFilter(Mockito.anyMap()).exec())
+                .thenReturn(java.util.List.of());
         Mockito.when(docker.inspectContainerCmd(Mockito.startsWith("mc-rule-")).exec())
                 .thenThrow(NotFoundException.class).thenReturn(relay);
         var create = Mockito.mock(CreateContainerCmd.class, Mockito.RETURNS_SELF);

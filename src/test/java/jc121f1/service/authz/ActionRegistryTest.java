@@ -83,7 +83,7 @@ class ActionRegistryTest {
         Assertions.assertThat(registry.expand("storage:*")).extracting(ActionDescriptor::value)
                 .containsExactly("storage:AttachVolume", "storage:ManageRecovery", "storage:ManageVolumes");
         Assertions.assertThat(registry.expand("network:*")).extracting(ActionDescriptor::value)
-                .containsExactly("network:JoinNetwork", "network:ManageNetworks");
+                .containsExactly("network:JoinNetwork", "network:ManageNetworks", "network:ReplaceEndpoint");
         Assertions.assertThat(registry.expand("instance:Start"))
                 .containsExactly(ActionDescriptor.from(InstanceAction.START));
     }

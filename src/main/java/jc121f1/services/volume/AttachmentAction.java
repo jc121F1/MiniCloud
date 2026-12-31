@@ -11,6 +11,7 @@ public enum AttachmentAction implements ActionDefinition {
     RECOVERY(ServiceId.STORAGE, "ManageRecovery", InstanceResourceType.ACCOUNT),
     MANAGE_VOLUMES(ServiceId.STORAGE, "ManageVolumes", InstanceResourceType.ACCOUNT),
     ATTACH_VOLUME(ServiceId.STORAGE, "AttachVolume", InstanceResourceType.VOLUME),
+    REPLACE(ServiceId.NETWORK, "ReplaceEndpoint", InstanceResourceType.ACCOUNT),
     MANAGE_NETWORKS(ServiceId.NETWORK, "ManageNetworks", InstanceResourceType.ACCOUNT),
     JOIN_NETWORK(ServiceId.NETWORK, "JoinNetwork", InstanceResourceType.NETWORK);
 
