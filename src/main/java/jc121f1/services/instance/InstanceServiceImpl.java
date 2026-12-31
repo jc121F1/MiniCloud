@@ -301,22 +301,29 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 || !source.matches("i-[a-f0-9-]{36}")) {
             throw new ValidationException("Unsupported image capture");
         }
-        attachments.manage(caller, AttachmentCatalog.Kind.IMAGE);
-        activity.beginCapture(source);
-        try {
-            return attachments.derive(caller, AttachmentCatalog.Kind.IMAGE, source, token, () -> {
-                Instance row = instanceStore.get(source, true).join()
-                        .filter(record -> caller.accountId().equals(record.accountId()))
-                        .orElseThrow(() -> new ResourceNotFoundException("Instance unavailable"));
-                authorize(caller, InstanceAction.DESCRIBE, row);
-                if (row.state() != InstanceState.STOPPED) {
-                    throw new ConflictException("Stop the source before capture");
+        return attachments.derive(caller, AttachmentCatalog.Kind.IMAGE, source, token, () -> {
+            // Replay does not need the source. A new request must establish ownership before exclusion.
+            stoppedSource(caller, source);
+            return id -> {
+                activity.beginCapture(source);
+                try {
+                    return docker.customImages().capture(stoppedSource(caller, source), id);
+                } finally {
+                    activity.endCapture(source);
                 }
-                return id -> docker.customImages().capture(row, id);
-            });
-        } finally {
-            activity.endCapture(source);
+            };
+        });
+    }
+
+    private Instance stoppedSource(AuthenticatedSession caller, String source) {
+        Instance row = instanceStore.get(source, true).join()
+                .filter(record -> caller.accountId().equals(record.accountId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Instance unavailable"));
+        authorize(caller, InstanceAction.DESCRIBE, row);
+        if (row.state() != InstanceState.STOPPED) {
+            throw new ConflictException("Stop the source before capture");
         }
+        return row;
     }
 
     @Override
