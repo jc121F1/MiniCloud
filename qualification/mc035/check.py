@@ -18,6 +18,7 @@ def template():
         "deploy": {"ok": None, "ready": None, "instance": {
             "state": None, "readiness": None, "hostAddress": None,
             "assignedHostPort": None, "imageDigest": None}},
+        "http_status": None,
         "build": {"expected": None, "http": None, "startup": None},
         "elapsed_ms": dict.fromkeys(STAGES),
         "pulls_ms": {"application": None, "infrastructure": None},
@@ -69,8 +70,9 @@ def check(folder):
     require(deploy["ok"] is True and deploy["ready"] is True and instance["state"] == "RUNNING"
             and instance["readiness"] == "READY", "ready deployment")
     port = instance["assignedHostPort"]
-    require(instance["hostAddress"] == "127.0.0.1" and type(port) is int and 1 <= port <= 65535,
+    require(instance["hostAddress"] == "127.0.0.1" and type(port) is int and 1024 <= port <= 65535,
             "loopback endpoint")
+    require(type(record["http_status"]) is int and record["http_status"] == 200, "HTTP 200")
     build = record["build"]
     require(isinstance(build["expected"], str) and build["expected"].strip()
             and build["expected"] == build["http"] == build["startup"], "matching build IDs")

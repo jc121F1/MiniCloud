@@ -17,7 +17,7 @@ class EvidenceTest(unittest.TestCase):
         (self.folder / "manifest.json").write_bytes(manifest)
         (self.folder / "before.txt").write_bytes(b"")
         self.record = check.template()
-        self.record.update(revision="b" * 40, platform="linux/amd64", fresh_host=True,
+        self.record.update(revision="b" * 40, platform="linux/amd64", fresh_host=True, http_status=200,
                            manifest_digest="sha256:" + hashlib.sha256(manifest).hexdigest(),
                            docker_image_id=digest, build=dict(expected="atlas1", http="atlas1", startup="atlas1"),
                            deploy=dict(ok=True, ready=True, instance=dict(
@@ -43,9 +43,17 @@ class EvidenceTest(unittest.TestCase):
         deploy["instance"]["readiness"] = "UNKNOWN"
         self.assertIn("ready deployment", self.gaps())
 
+    def test_http_status(self):
+        for value in (None, "200", 200.0, 201, 302, 404):
+            self.record["http_status"] = value
+            self.assertEqual(["HTTP 200"], self.gaps())
+
     def test_endpoint_and_build(self):
         instance = self.record["deploy"]["instance"]
-        for port in (True, 0, 65536, "8080"):
+        for port in (1024, 65535):
+            instance["assignedHostPort"] = port
+            self.assertEqual([], self.gaps())
+        for port in (True, 0, 1023, 65536, "8080"):
             instance["assignedHostPort"] = port
             self.assertEqual(["loopback endpoint"], self.gaps())
         instance.update(assignedHostPort=8080, hostAddress="0.0.0.0")

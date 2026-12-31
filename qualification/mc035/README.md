@@ -20,7 +20,7 @@ The template intentionally returns `open` (exit 1). Exit 2 means invalid input o
 
 ## Timed attempt after scope approval
 
-1. Verify a fresh, isolated Linux x86-64 host meets the [installer prerequisites](../../install/README.md). Record OS, resources, network, Docker version and artifact identity in C01-01, plus `platform` = `linux/amd64`. Confirm no layers, checkout, cached jar or metadata. Save successful `docker image ls --all --quiet --no-trunc` stdout as empty `before.txt`. Set `fresh_host` only after independent verification. Never purge a shared host.
+1. Verify a fresh, isolated Linux x86-64 host with curl meets the [installer prerequisites](../../install/README.md). Record OS, resources, network, Docker version and artifact identity in C01-01, plus `platform` = `linux/amd64`. Confirm no layers, checkout, cached jar or metadata. Save successful `docker image ls --all --quiet --no-trunc` stdout as empty `before.txt`. Set `fresh_host` only after independent verification. Never purge a shared host.
 2. On the evidence workstation preselect a public, stateless Atlas image with a meaningful HEALTHCHECK, HTTP build ID and startup log containing that ID. Record `build.expected`, path and container port. Save exact raw amd64 platform manifest bytes as `manifest.json`. Use its registry digest as `manifest_digest` and repository@sha256:digest as ATLAS_IMAGE. Verify platform and repository manually.
 3. Start one monotonic clock before the first installation download. Fetch the trusted source and record its full commit as `revision`. From its root run the commands below individually. Use a clean shell, the approved ATLAS_IMAGE and a synthetic owner email in MINICLOUD_EMAIL. Enter that email at setup and use password prompts. Keep state (including replay token) and raw output private outside evidence.
 
@@ -35,7 +35,7 @@ cp client/example.json "$work/atlas.json"
 python3 client/minicloud.py deploy "$work/atlas.json" --state "$work/atlas.state"
 python3 client/minicloud.py status --state "$work/atlas.state"
 # Verify the loopback endpoint before using these values. Set ATLAS_PATH including leading slash.
-curl --noproxy '*' --max-time 5 -fsS "http://127.0.0.1:${PORT:?}${ATLAS_PATH:?}"
+curl --noproxy '*' --max-time 5 -fsS --write-out '\nHTTP %{http_code}\n' "http://127.0.0.1:${PORT:?}${ATLAS_PATH:?}"
 python3 client/minicloud.py logs --state "$work/atlas.state" --tail 50
 python3 client/minicloud.py delete --state "$work/atlas.state"
 ```
@@ -45,7 +45,7 @@ Record cumulative positive integer `elapsed_ms` through retries and cleanup. Pre
 - Mark `installed` at the Owner email prompt and `signed_in` after setup verifies the owner and protected list.
 - Mark `launched` at independently observed create acknowledgment. The [client](../../client/README.md) writes the ID then polls. A state write gives only an upper bound. Leave the field open without acknowledgment timing. Record `pulls_ms` as [start, end] offsets for infrastructure during installation and application between sign-in and acknowledgment. Record individual transfers and method in receipts. Leave null without independent transfer boundaries.
 - Mark `ready` at deploy success without `--accept-running`. Copy only the template's `deploy` fields from its JSON. Verify status agrees on ID, readiness and endpoint. Check the requested RepoDigests entry, container image and local `docker_image_id`. The checker matches the manifest config digest to that ID and `deploy.instance.imageDigest`.
-- Require 127.0.0.1 and set PORT from `instance.assignedHostPort`. Confirm HTTP 200 and matching `build.http` for `http_verified`. For `log_verified`, extract `build.startup` from the matching `diagnostics.entries[].message` for this ID.
+- Require 127.0.0.1 and set PORT from `instance.assignedHostPort`. Record the printed status in `http_status`. Require exactly 200 and matching `build.http` for `http_verified`. For `log_verified`, extract `build.startup` from the matching `diagnostics.entries[].message` for this ID.
 - Mark `deleted` after confirmed deletion by recorded ID. Verify the endpoint is gone, no managed container remains for it and loopback rebind succeeds. Stop at `port_released`, strictly below 900000 ms including pulls. Repeat delete separately to verify safe cleanup.
 
 
