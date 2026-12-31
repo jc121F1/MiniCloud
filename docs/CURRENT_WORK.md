@@ -1,6 +1,6 @@
 # Current work
 
-Task cards are authoritative; this index is a navigation aid. Next available ID: `MC-037`.
+Task cards are authoritative; this index is a navigation aid. Next available ID: `MC-038`.
 
 | Card | Status | Priority | Assignment | Outcome |
 | --- | --- | --- | --- | --- |
@@ -40,6 +40,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-034](tasks/MC-034-scriptable-deployment.md) | done | P1 | coordinator / Claude Code | Deploy and clean up through a resumable client |
 | [MC-035](tasks/MC-035-release-trial.md) | done | P1 | coordinator / Codex | Run the cold-host Atlas release trial |
 | [MC-036](tasks/MC-036-auth-request-validation.md) | done | P2 | coordinator | Return a clear 400 for a badly formed Auth request |
+| [MC-037](tasks/MC-037-storage-quotas.md) | review | P1 | coordinator / Codex | Bound persistent storage per volume and account |
 
 MC-002 to MC-006 (P0) were approved by the human on 2026-12-11. Jack accepted MC-002 and MC-003 on 2026-12-29. Jack accepted MC-007 on 2026-12-29. Jack accepted MC-004, MC-005, MC-009 and MC-027 to MC-034 on 2026-12-30. The MC-005 card tracks the historical Lab receipt. Jack accepted MC-008, MC-011, MC-013–015, MC-017, MC-018 and the scoped MC-035 trial on 2026-12-31. See each card for limits. Remaining proposals are tracked on their respective cards. They stay in `backlog` until the human approves each written scope and the coordinator records an `approval_record`. Before adding work, check cards and run `python scripts/check_board.py`. Keep this index aligned with card status.
 

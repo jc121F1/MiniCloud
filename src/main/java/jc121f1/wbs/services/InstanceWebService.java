@@ -58,6 +58,7 @@ public class InstanceWebService extends WebService {
                 get("v1/quotas", resources::quotas);
                 get("v1/audit", resources::audit);
                 get("v1/volumes", resources::volumes);
+                get("v1/storage", resources::storage);
                 post("v1/volumes", resources::createVolume);
                 delete("v1/volumes/{id}", resources::deleteVolume);
                 get("v1/networks", resources::networks);
