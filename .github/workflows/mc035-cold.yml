@@ -7,16 +7,40 @@ permissions: {}
 jobs:
   cold:
     runs-on: ubuntu-26.04
-    timeout-minutes: 23
-    env:
-      PIN: ttl.sh/mc035-b2c84376-614b-4da7-84d9-0662df87005e@sha256:01f2ec6a9233bcbd8d67f1f32dfbc7cc8aeb9bf470d70b93756f2ecb0eba271b
-      CONFIG: sha256:68d560fa4c99d9af0dd2a361bf84fb9ea3bb3ec7752752f1d217b789693e9450
+    timeout-minutes: 32
     steps:
-      - name: Check empty host before fetching the candidate
+      - name: Boot fresh isolated Ubuntu guest and check cold inventory
         shell: bash
         run: |
           set -euo pipefail
-          timeout 1250 python3 -u - <<'PYTHON'
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          cd "$RUNNER_TEMP"
+          mkdir mc035
+          cd mc035
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils genisoimage >/dev/null
+          curl --retry 2 -fLsS https://cloud-images.ubuntu.com/noble/20261215/noble-server-cloudimg-amd64.img -o fresh.img
+          echo '8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757  fresh.img' | sha256sum -c -
+          qemu-img resize -f qcow2 fresh.img 36G
+          cat >user-data <<'END_GUEST'
+          #!/bin/bash
+          set -euo pipefail
+          exec 3>/dev/ttyS1
+          trap 'echo "GUEST_EXIT=$?" >&3; sync; poweroff' EXIT
+          echo "Preparing empty guest prerequisites" >&3
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=2 update -qq
+          mkdir -p /etc/docker
+          echo '{"debug":true}' >/etc/docker/daemon.json
+          apt-get -o Acquire::Retries=2 install -y -qq docker.io docker-compose-v2 git curl
+          systemctl start docker
+          docker compose version >&3
+          mkdir -m 700 /root/attempt
+          cd /root/attempt
+          export PIN='ttl.sh/mc035-b2c84376-614b-4da7-84d9-0662df87005e@sha256:01f2ec6a9233bcbd8d67f1f32dfbc7cc8aeb9bf470d70b93756f2ecb0eba271b'
+          export CONFIG='sha256:68d560fa4c99d9af0dd2a361bf84fb9ea3bb3ec7752752f1d217b789693e9450'
+          python3 -u - >&3 2>&1 <<'PYTHON'
           import os, sys, json, socket, time, tempfile, secrets, subprocess as sp, pathlib, platform, shutil, threading
           P = pathlib.Path
           pin = os.environ["PIN"]
@@ -30,7 +54,7 @@ jobs:
           print("KVM available",P("/dev/kvm").exists())
           print("HOST", platform.machine(),platform.freedesktop_os_release()["PRETTY_NAME"],os.cpu_count(),
                 open("/proc/meminfo").readline().strip(),shutil.disk_usage(".").free,docker("version","--format","{{.Server.Version}}"))
-          assert platform.machine()=="x86_64" and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+          assert platform.machine()=="x86_64" and output("systemd-detect-virt")=="kvm"
           images=docker("image","ls","--all","--quiet","--no-trunc")
           cache=json.loads(docker("system","df","--format","{{json .}}").splitlines()[-1])
           cold=dict(images=images.splitlines(),containers=len(docker("ps","-aq").splitlines()),
@@ -142,7 +166,24 @@ jobs:
                       assert (code,fields)==(7,{"occupied":[],"blocked":["not_allowed"],"unavailable":["unavailable"]}.get(name)) if name!="exits" else (code,diag.get("outcome"),diag.get("exitCode"))==(4,"EXITED",17)
                   clean(app,port)
           finally:
+              for entry in output("journalctl","-u","docker","--no-pager","-g","images/create","-o","json").splitlines():
+                  record=json.loads(entry)
+                  if "Calling POST" in record["MESSAGE"] and "images/create" in record["MESSAGE"]:
+                      print("PULL-START-ms",(int(record["__REALTIME_TIMESTAMP"])*1000-wall)//1000000)
               for line in docker("events","--since",str(wall//1000000000),"--until",str(int(time.time())+1),"--filter","type=image","--filter","event=pull","--format","{{json .}}").splitlines():
                   e=json.loads(line)
                   print("PULL-END-ms",(e["timeNano"]-wall)//1000000,e["Actor"]["ID"])
+
           PYTHON
+
+          END_GUEST
+          cloud-localds seed.img user-data
+          touch results
+          tail -n+1 -f results &
+          watch=$!
+          trap 'kill "$watch" || true' EXIT
+          sudo timeout 1610 qemu-system-x86_64 -enable-kvm -cpu host -m 9500 -smp 4 -display none -no-reboot -monitor none \
+            -nic user,model=virtio-net-pci -drive file=fresh.img,if=virtio,format=qcow2 \
+            -drive file=seed.img,if=virtio,format=raw,readonly=on -serial file:boot.log -serial file:results
+          sleep 2
+          grep -q 'GUEST_EXIT=0' results
