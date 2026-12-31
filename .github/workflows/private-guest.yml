@@ -1,0 +1,264 @@
+name: Isolated private recovery XFS qualification
+on:
+  push:
+    branches: [codex/private-isolated]
+permissions: {}
+jobs:
+  storage:
+    if: github.repository == 'jc121F1/MiniCloud' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Exercise 0.2 private recovery in a disposable KVM guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          cd "$RUNNER_TEMP"
+          mkdir private
+          cd private
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils genisoimage >/dev/null
+          curl --retry 2 -fLsS https://cloud-images.ubuntu.com/noble/20261215/noble-server-cloudimg-amd64.img -o fresh.img
+          echo '8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757  fresh.img' | sha256sum -c -
+          qemu-img resize -f qcow2 fresh.img 36G
+          cat >user-data <<'END_GUEST'
+          #!/bin/bash
+          set -euo pipefail
+          exec 3>/dev/ttyS1
+          trap 'echo "GUEST_EXIT=$? line=$LINENO" >&3; sync; poweroff' EXIT
+          echo "Guest started" >&3
+          test "$(systemd-detect-virt)" = kvm
+          echo 'fresh KVM guest' >&3
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=2 update -qq
+          apt-get -o Acquire::Retries=2 install -y -qq xfsprogs git curl
+          # A newly created sparse file inside this fresh guest. No attached host devices.
+          test ! -e /root/mc037.xfs
+          truncate -s 16G /root/mc037.xfs
+          mkfs.xfs -f /root/mc037.xfs
+          mkdir -p /var/lib/docker /etc/docker
+          mount -o loop,prjquota /root/mc037.xfs /var/lib/docker
+          findmnt -no SOURCE,FSTYPE,OPTIONS /var/lib/docker >&3
+          xfs_quota -x -c state /var/lib/docker >&3
+          echo '{"features":{"containerd-snapshotter":false}}' >/etc/docker/daemon.json
+          apt-get -o Acquire::Retries=2 install -y -qq docker.io docker-compose-v2
+          systemctl start docker
+          docker version --format '{{.Server.Version}}' >&3
+          docker info -f '{{.Driver}} {{.DockerRootDir}}' >&3
+          test "$(docker version --format '{{.Server.Version}}')" = 29.1.3
+          test "$(docker info -f '{{.Driver}}')" = overlay2
+          findmnt -n -o OPTIONS /var/lib/docker | grep -qw prjquota
+          mkdir /root/storage-test
+          cd /root/storage-test
+          rev=83a8542db56c3657e245a604f247d285e822ad5c
+          git init -q
+          git fetch --depth=1 -q https://github.com/jc121F1/MiniCloud.git "$rev"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$rev"
+          echo "product $rev" >&3
+          export PIN=busybox@sha256:47e8a8e752c64dd4f9135800f970f5a666ad53e2d3fea8e2fba8eea4ebe6fb1a
+          docker pull "$PIN"
+          # Supply only the profile flag to the stock control JVM.
+          sed -i 's/command: java -D/command: java -Dminicloud.recovery.synthetic=true -Dminicloud.storage.qualified=true -D/' install/compose.yaml
+          python3 -u - >&3 2>&1 <<'PY'
+          import os, secrets, subprocess as sp, sys, time
+          sys.path.insert(0,'client')
+          import trial as t
+          t.PASSWORD=secrets.token_hex(20)
+          pin=os.environ['PIN']
+          def start():
+              print('Starting installer')
+              r=sp.run(['python3','install/setup.py','--allow-image',pin],text=True,capture_output=True,
+                       input=t.OWNER+'\n'+t.PASSWORD+'\n')
+              assert r.returncode==0 and 'Owner verified' in r.stdout, 'installer failed'
+              return t.login(t.OWNER)['token']
+          def api(method,path,body=None,status=200):
+              code,data=t.api(7070,method,'/v1/'+path,body,token)
+              if code!=status:
+                  print('unexpected',method,path,code, status)
+                  raise AssertionError('unexpected response')
+              return data
+          def usage(n):
+              data=api('GET','storage')
+              print('reservations',data)
+              assert data==dict(limitBytes=536870912,reservedBytes=n*67108864,legacyVolumes=0)
+          def wait(i,want):
+              for _ in range(60):
+                  state=api('GET','instances/'+i)['state']
+                  if state==want: return
+                  time.sleep(1)
+              raise AssertionError((i,state,want))
+          def drop(path):
+              api('DELETE',path,status=204)
+          def other(method,path,expected,body=None):
+              code,_=t.api(7070,method,'/v1/'+path,body,foreign)
+              assert code==expected,(method,path,code,expected)
+          token=start()
+          usage(0)
+          owner=t.login(t.OWNER)
+          for email,extra,caller in ((t.OPERATOR,dict(accountId=owner['accountId']),token),(t.FOREIGN,{},None)):
+              t.api(7071,'POST','/users/create',dict(userEmail=email,password=t.PASSWORD,**extra),caller)
+          member=t.login(t.OPERATOR)['token']
+          foreign=t.login(t.FOREIGN)['token']
+          import hashlib,shutil
+          from pathlib import Path
+          def identities():
+              return [(r['accountId'],r['subjectId']) for r in map(t.login,[t.OWNER,t.OPERATOR,t.FOREIGN])]
+          original=identities()
+          nw=api('POST','networks')['id']
+          network='networks/'+nw
+          vol=api('POST','volumes')['id']
+          def permissions():
+              assert identities()==original
+              assert t.api(7070,'GET','/v1/networks',None,t.login(t.OPERATOR)['token'])[0]==403
+              assert t.api(7070,'GET','/v1/networks',None,t.login(t.FOREIGN)['token'])==(200,[])
+              assert [x['id'] for x in api('GET','networks')]==[nw]
+          def counts(n):
+              assert api('GET','quotas')['usage']==dict(instances=n,cpu=n,memoryMiB=64*n)
+              assert len(api('GET','instances'))==n
+          def launch(name,volume=None):
+              cmd='exec sleep 900'
+              if volume:
+                  cmd="""mkdir -p /www/cgi-bin
+          cat > /www/cgi-bin/key <<'END'
+          #!/bin/sh
+          set -e
+          if [ "$REQUEST_METHOD" = POST ]; then
+              dd bs=1 count="$CONTENT_LENGTH" of=/data/temp 2>/dev/null
+              mv /data/temp /data/key
+              sync
+          fi
+          echo 'Content-Type: text/plain'
+          echo
+          cat /data/key
+          END
+          chmod 755 /www/cgi-bin/key
+          exec httpd -f -p 8080 -h /www"""
+              req=dict(name=name,networkId=nw,cpu=1,memory=64,image=pin,command='/bin/sh',args=['-ec',cmd])
+              if volume: req.update(volumeId=volume,mountPath='/data')
+              i=api('POST','instances',req)['id']
+              wait(i,'RUNNING')
+              return i
+          def probe(i,host,value=None):
+              args=['docker','exec','MiniCloud-'+i,'wget','-T','3','-q','-O','-']
+              if value: args+=['--post-data='+value]
+              r=sp.run(args+['http://'+host+':8080/cgi-bin/key'],capture_output=True,timeout=12)
+              assert r.returncode in (0,1,4,8),r.returncode
+              assert b'bad address' in r.stderr or b'can\'t connect' in r.stderr or b'timed out' in r.stderr or b'network is unreachable' in r.stderr.lower() or r.returncode==0, r.stderr[:100]
+              if r.returncode:
+                  assert not r.stdout
+                  return None
+              return hashlib.sha256(r.stdout).hexdigest()
+          def endpoints(v,c=None,b=None):
+              db=launch('database',v)
+              c=c or launch('client')
+              b=b or launch('ungranted')
+              counts(3)
+              ip=api('GET',network+'/addresses/'+db)['address']
+              path=network+'/tcp/'+c+'/'+db+'/8080'
+              other('POST',path,404)
+              assert api('GET','instances/'+db)['name']=='database'
+              return db,c,b,ip,path
+          def denied():
+              assert probe(b,host) is None and probe(b,ip) is None and probe(c,ip) is None
+              assert probe(c,host)==expected
+              print('direct access and ungranted workload denied, granted client read',expected)
+          permissions()
+          db,c,b,ip,path=endpoints(vol)
+          host=api('POST',path)['host']
+          payload='write-1-'+secrets.token_hex(24)
+          expected=hashlib.sha256(payload.encode()).hexdigest()
+          assert probe(c,host,payload)==expected
+          denied()
+          drop(path)
+          assert probe(c,host) is None
+          assert api('POST',path)['host']==host and probe(c,host)==expected
+          print('revoke and regrant passed')
+          oldhost=host
+          oldid=db
+          started=time.monotonic()
+          drop('instances/'+db)
+          for i in (c,b):
+              api('POST','instances/'+i+'/stop',status=202)
+              wait(i,'STOPPED')
+          def retained():
+              assert api('GET','quotas')['usage']==dict(instances=2,cpu=0,memoryMiB=0)
+              assert {x['id'] for x in api('GET','instances')}=={c,b}
+          retained()
+          snap=api('POST','snapshots/'+vol+'/save')['id']
+          drop('volumes/'+vol)
+          usage(1)
+          home=Path.home()/'.local/share/minicloud-dev'
+          backup=Path('/root/offline')
+          def stop():
+              sp.run(['docker','stop','minicloud-dev-control','minicloud-dev-metadata'],check=True)
+          stop()
+          shutil.copytree(home,backup)
+          token=start()
+          sentinel=dict(email='after@example.invalid',password=t.PASSWORD)
+          t.api(7071,'POST','/users/create',dict(userEmail=sentinel['email'],password=t.PASSWORD,accountId=original[0][0]),token)
+          assert t.api(7071,'POST','/users/login',sentinel)[0]==200
+          stop()
+          print('Offline rollback discards writes after backup including synthetic sentinel')
+          home.rename('/root/later')
+          shutil.copytree(backup,home)
+          sp.run(['systemctl','restart','docker'],check=True)
+          token=start()
+          assert t.api(7071,'POST','/users/login',sentinel)[0] in (400,401,403,404)
+          foreign=t.login(t.FOREIGN)['token']
+          permissions()
+          retained()
+          usage(1)
+          assert api('POST','snapshots/'+vol+'/save')['id']==snap
+          assert [x['id'] for x in api('GET','snapshots')]==[snap]
+          print('offline restore validated account IDs, member denial, sentinel rollback and retained snapshot')
+          restored=api('POST','restores/'+snap+'/new')['id']
+          assert restored!=vol and api('POST','restores/'+snap+'/new')['id']==restored
+          usage(2)
+          for i in (c,b):
+              assert api('GET','instances/'+i)['state']=='STOPPED'
+              api('POST','instances/'+i+'/start',status=202)
+              wait(i,'RUNNING')
+          db,c,b,ip,path=endpoints(restored,c,b)
+          assert db!=oldid
+          assert probe(c,oldhost) is None
+          host=api('POST',path)['host']
+          print('same API name, changed relay',oldhost!=host,'old DNS works after grant',probe(c,oldhost)==expected)
+          denied()
+          print('last recovered write 1, interrupted seconds',round(time.monotonic()-started,2))
+          stop()
+          token=start()
+          permissions()
+          counts(3)
+          usage(2)
+          assert {x['id'] for x in api('GET','instances')}=={db,c,b}
+          assert [x['id'] for x in api('GET','volumes')]==[restored]
+          assert api('POST','restores/'+snap+'/new')['id']==restored
+          denied()
+          for i in (db,c,b): drop('instances/'+i)
+          drop(network)
+          drop('volumes/'+restored)
+          drop('snapshots/'+snap)
+          counts(0)
+          usage(0)
+          for path in ('instances','volumes','networks','snapshots','images'): assert not api('GET',path)
+          assert 'MiniCloud-' not in t.docker('volume','ls','-q')
+          assert 'mc-private-' not in t.docker('network','ls','--format','{{.Name}}')
+          assert not any(x.startswith(('MiniCloud-','mc-rule-')) for x in t.docker('ps','-a','--format','{{.Names}}').splitlines())
+          print('cleanup verified, manual regrant required, no release acceptance')
+          PY
+
+          END_GUEST
+          cloud-localds seed.img user-data
+          touch results
+          tail -n+1 -f results &
+          watch=$!
+          trap 'kill "$watch" || true' EXIT
+          (sleep 110; if ! grep -q 'Guest started' results; then echo 'No guest marker'; grep -Ei 'failed|kernel panic|cloud-init.*running|error' boot.log | tail -10 | cut -c1-150; fi) &
+          sudo timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -m 9500 -smp 4 -display none -no-reboot -monitor none \
+            -nic user,model=virtio-net-pci -drive file=fresh.img,if=virtio,format=qcow2 \
+            -drive file=seed.img,if=virtio,format=raw,readonly=on -serial file:boot.log -serial file:results
+          sleep 2
+          grep -q 'GUEST_EXIT=0' results
