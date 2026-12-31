@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-037
-status: review
+status: done
 priority: P1
 owner: coordinator
 assigned_to: coordinator
@@ -14,13 +14,13 @@ base_commit: a9fd5bcb5a26d82d728c05f19fd526dc1a417624
 worktree: /workspace/mc037
 handoff_commit: c540ffe7ca5fd80531603c8ec883fcc78517428b
 handoff_record: "2026-12-31 Four focused tests passed with DynamoDB Local and rootless Docker. Positive volume enforcement remains unqualified."
-integration_commit: ""
-verification_record: ""
-acceptance_record: ""
-worktree_cleanup_record: ""
+integration_commit: bba2f929fb43622a5dc59d739b69afc0b21c19d3
+verification_record: "2026-12-31 #95 9b2d0b1 passed two reviews and six hosted checks. Isolated guest verified the 64 MiB ceiling twice, checksum after restart and replacement, retained charge and cleanup."
+acceptance_record: "2026-12-31 Jack accepted MC-037 at 09:45 ET only for Docker 29.1.3 classic overlay2 with XFS project quotas in isolated guest 52982097547 job 164043528478. Disabled by default. Unqualified profiles fail closed."
+worktree_cleanup_record: "2026-12-31 Verified ancestry, removed clean /workspace/mc037 and retained codex/mc037."
 blocker: ""
 blocker_owner: ""
-next_action: "Review the isolated XFS result and hosted checks. Owner acceptance remains pending."
+next_action: ""
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-31
@@ -54,3 +54,5 @@ Java 25 offline Gradle test with jc121f1.mc037.* and jc121f1.mc013.*, checkstyle
 
 ## Integration and acceptance
 2026-12-31 · [Isolated XFS evidence](../storage-quotas.md#isolated-qualification-on-31-december-2026) followed the initial unsupported-host handoff. Run 52982097547 verified write refusal, retained accounting, daemon restart, replacement checksum and cleanup. The probe now checks the XFS hard limit and backing headroom alongside the error. During CI triage the coordinator corrected the diagnostics denial assertion in src/test/java/jc121f1/integration/InstanceAuthzIntegrationTest.java after reproducing a false failure from digits in a random request ID. All 25 authorization tests passed. No authorization behavior changed. Source merge and owner acceptance pending.
+
+2026-12-31 · Jack accepted only the documented Docker 29.1.3 classic overlay2 XFS profile at 09:45 ET. #95 merged at bba2f92. Verified ancestry and removed the clean worker checkout, retaining codex/mc037. Qualification stays disabled by default. Other profiles remain unqualified.

@@ -1,17 +1,17 @@
 ---
 type: task
 id: MC-016
-status: backlog
+status: in_progress
 priority: P2
-owner: unassigned
-assigned_to: unassigned
-ecosystem: unassigned
-approval_record: ""
+owner: coordinator
+assigned_to: coordinator
+ecosystem: Codex
+approval_record: "2026-12-31 Jack approved MC-016 development at 09:45 ET for single-host snapshots, restore and custom images."
 depends_on: [MC-007, MC-013]
-files: []
-branch: ""
-base_commit: ""
-worktree: ""
+files: [src/main/java/jc121f1/services/volume/**, src/main/java/jc121f1/services/instance/**, src/main/java/jc121f1/services/authz/AuthorizationRules.java, src/main/java/jc121f1/wbs/services/**, src/test/java/jc121f1/mc016/**, docs/recovery.md]
+branch: codex/mc016
+base_commit: bba2f929fb43622a5dc59d739b69afc0b21c19d3
+worktree: /workspace/mc016
 handoff_commit: ""
 handoff_record: ""
 integration_commit: ""
@@ -20,11 +20,11 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Human reviews and approves scope; coordinator records approval_record."
+next_action: Implement and verify detached snapshots and stopped synthetic image recovery.
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-31
 ---
 # Add snapshots and custom images
 
@@ -50,7 +50,7 @@ State persistence changes; follow [the authorization design](../authz-design.md)
 - [ ] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
-Not assigned. Proposed from the prioritised feature list on 2026-12-11; the coordinator fills exclusive edit paths, worktree, branch and base commit after approval. See [the agent workflow](../AGENT_WORKFLOW.md).
+Coordinator owns integration, metadata, API and disposable test infrastructure. Codex workers based on bba2f92 use codex/mc016-copy at /workspace/mc016-copy for DockerVolumes.java and VolumeBackend.java plus mc016/CopyTest.java, and codex/mc016-image at /workspace/mc016-image for services/volume/DockerImages.java and mc016/ImageTest.java. No shared service slots for workers.
 
 ## Blocker
 None.
