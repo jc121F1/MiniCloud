@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-018
-status: in_progress
+status: review
 priority: P3
 owner: coordinator
 assigned_to: mc018
@@ -12,15 +12,15 @@ files: [client/**, console/**]
 branch: codex/mc018
 base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
 worktree: /workspace/mc018
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: a0d31a6a2e9fd70330cda7af8af6b336eddf5863
+handoff_record: "2026-12-31 19 CLI and 3 console tests passed. The CLI and Chromium console each completed the live create, inspect, stop, start and delete journey. Eight operations matched generated OpenAPI statuses."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Implement and return evidence for coordinator integration."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -53,7 +53,7 @@ See the exclusive paths and checkout above. Coordinator stages shared wiring and
 None.
 
 ## Handoff
-Pending.
+19 CLI and 3 console tests passed. The CLI and Chromium console each completed the live create, inspect, stop, start and delete journey. Eight operations matched generated OpenAPI statuses. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.

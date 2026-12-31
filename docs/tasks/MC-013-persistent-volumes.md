@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-013
-status: in_progress
+status: review
 priority: P2
 owner: coordinator
 assigned_to: coordinator
@@ -12,15 +12,15 @@ files: [src/main/java/jc121f1/services/volume/**, src/test/java/jc121f1/mc013/**
 branch: codex/approved-lanes
 base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
 worktree: /workspace/mcb
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: 267bdfca470228427b975c5839ceda5d2a8cd86f
+handoff_record: "2026-12-31 The live Docker trial wrote to /data, refused a second writer and in-use deletion, then recovered the same bytes on a replacement instance. Attachment is at create and detach is on delete."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Implement and return evidence for coordinator integration."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -58,7 +58,7 @@ See the exclusive paths and checkout above. Coordinator stages shared wiring and
 None.
 
 ## Handoff
-Pending.
+The live Docker trial wrote to /data, refused a second writer and in-use deletion, then recovered the same bytes on a replacement instance. Attachment is at create and detach is on delete. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.

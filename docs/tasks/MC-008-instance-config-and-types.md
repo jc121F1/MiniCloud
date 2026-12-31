@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-008
-status: in_progress
+status: review
 priority: P1
 owner: coordinator
 assigned_to: mc008
@@ -12,15 +12,15 @@ files: [src/main/java/jc121f1/model/instance/**, src/main/java/jc121f1/services/
 branch: codex/mc008
 base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
 worktree: /workspace/mc008
-handoff_commit: ""
-handoff_record: ""
+handoff_commit: 3a29674862c62334ac7f8462ee23efc02a8b6df3
+handoff_record: "2026-12-31 137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified."
 integration_commit: ""
 verification_record: ""
 acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Implement and return evidence for coordinator integration."
+next_action: "Review integrated source and verification limits before human acceptance."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -54,7 +54,7 @@ See the exclusive paths and checkout above. Coordinator stages shared wiring and
 None.
 
 ## Handoff
-Pending.
+137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
 Pending.

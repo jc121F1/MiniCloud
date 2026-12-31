@@ -11,17 +11,17 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-005](tasks/MC-005-api-v1-consistency.md) | done | P0 | api / Codex | Introduce API v1 consistency pass |
 | [MC-006](tasks/MC-006-repo-hygiene-and-license.md) | approved | P0 | unassigned | Commit the workflow files and add a licence |
 | [MC-007](tasks/MC-007-image-selection.md) | done | P1 | coordinator / Codex | Allow choosing an instance image |
-| [MC-008](tasks/MC-008-instance-config-and-types.md) | backlog | P1 | unassigned | Add tags and named instance types |
+| [MC-008](tasks/MC-008-instance-config-and-types.md) | review | P1 | mc008 / Codex | Add tags and named instance types |
 | [MC-009](tasks/MC-009-port-publishing-and-networking.md) | done | P1 | unassigned | Publish ports and report instance addresses |
 | [MC-010](tasks/MC-010-instance-logs-and-exec.md) | backlog | P1 | unassigned | Authorize and execute commands in instances |
-| [MC-011](tasks/MC-011-metrics-and-health.md) | backlog | P1 | unassigned | Expose instance CPU and memory usage |
-| [MC-012](tasks/MC-012-resource-quotas.md) | backlog | P1 | unassigned | Enforce per-account resource quotas |
-| [MC-013](tasks/MC-013-persistent-volumes.md) | backlog | P2 | unassigned | Add persistent volumes |
-| [MC-014](tasks/MC-014-virtual-networks.md) | backlog | P2 | unassigned | Add virtual networks and security groups |
-| [MC-015](tasks/MC-015-keys-and-credentials.md) | backlog | P2 | unassigned | Add access keys and key pairs |
+| [MC-011](tasks/MC-011-metrics-and-health.md) | review | P1 | coordinator / Codex | Expose instance CPU and memory usage |
+| [MC-012](tasks/MC-012-resource-quotas.md) | approved | P1 | unassigned | Enforce per-account resource quotas |
+| [MC-013](tasks/MC-013-persistent-volumes.md) | review | P2 | coordinator / Codex | Add persistent volumes |
+| [MC-014](tasks/MC-014-virtual-networks.md) | review | P2 | mc014 / Codex | Add virtual networks and security groups |
+| [MC-015](tasks/MC-015-keys-and-credentials.md) | review | P2 | mc015 / Codex | Add access keys and key pairs |
 | [MC-016](tasks/MC-016-snapshots-and-custom-images.md) | backlog | P2 | unassigned | Add snapshots and custom images |
-| [MC-017](tasks/MC-017-audit-log.md) | backlog | P2 | unassigned | Record an audit log |
-| [MC-018](tasks/MC-018-openapi-cli-console.md) | backlog | P3 | unassigned | Publish the OpenAPI spec, full CLI and web console |
+| [MC-017](tasks/MC-017-audit-log.md) | review | P2 | coordinator / Codex | Record an audit log |
+| [MC-018](tasks/MC-018-openapi-cli-console.md) | review | P3 | mc018 / Codex | Publish the OpenAPI spec, full CLI and web console |
 | [MC-019](tasks/MC-019-async-operations-and-webhooks.md) | backlog | P3 | unassigned | Add operation tracking and webhooks |
 | [MC-020](tasks/MC-020-multiple-compute-backends.md) | backlog | P3 | unassigned | Add a second compute backend |
 | [MC-021](tasks/MC-021-observability.md) | backlog | P3 | unassigned | Add observability |
