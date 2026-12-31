@@ -15,7 +15,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-009](tasks/MC-009-port-publishing-and-networking.md) | done | P1 | unassigned | Publish ports and report instance addresses |
 | [MC-010](tasks/MC-010-instance-logs-and-exec.md) | backlog | P1 | unassigned | Authorize and execute commands in instances |
 | [MC-011](tasks/MC-011-metrics-and-health.md) | done | P1 | coordinator / Codex | Expose instance CPU and memory usage |
-| [MC-012](tasks/MC-012-resource-quotas.md) | review | P1 | coordinator / Codex | Enforce per-account resource quotas |
+| [MC-012](tasks/MC-012-resource-quotas.md) | done | P1 | coordinator / Codex | Enforce per-account resource quotas |
 | [MC-013](tasks/MC-013-persistent-volumes.md) | done | P2 | coordinator / Codex | Add persistent volumes |
 | [MC-014](tasks/MC-014-virtual-networks.md) | done | P2 | mc014 / Codex | Add virtual networks and security groups |
 | [MC-015](tasks/MC-015-keys-and-credentials.md) | done | P2 | mc015 / Codex | Add access keys and key pairs |
