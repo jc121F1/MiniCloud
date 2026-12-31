@@ -19,7 +19,7 @@ Task cards are authoritative; this index is a navigation aid. Next available ID:
 | [MC-013](tasks/MC-013-persistent-volumes.md) | done | P2 | coordinator / Codex | Add persistent volumes |
 | [MC-014](tasks/MC-014-virtual-networks.md) | done | P2 | mc014 / Codex | Add virtual networks and security groups |
 | [MC-015](tasks/MC-015-keys-and-credentials.md) | done | P2 | mc015 / Codex | Add access keys and key pairs |
-| [MC-016](tasks/MC-016-snapshots-and-custom-images.md) | review | P2 | coordinator / Codex | Add snapshots and custom images |
+| [MC-016](tasks/MC-016-snapshots-and-custom-images.md) | done | P2 | coordinator / Codex | Add snapshots and custom images |
 | [MC-017](tasks/MC-017-audit-log.md) | done | P2 | coordinator / Codex | Record an audit log |
 | [MC-018](tasks/MC-018-openapi-cli-console.md) | done | P3 | mc018 / Codex | Publish the OpenAPI spec, full CLI and web console |
 | [MC-019](tasks/MC-019-async-operations-and-webhooks.md) | backlog | P3 | unassigned | Add operation tracking and webhooks |
