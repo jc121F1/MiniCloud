@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-008
-status: review
+status: done
 priority: P1
 owner: coordinator
 assigned_to: mc008
@@ -14,13 +14,13 @@ base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
 worktree: /workspace/mc008
 handoff_commit: 3a29674862c62334ac7f8462ee23efc02a8b6df3
 handoff_record: "2026-12-31 137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified."
-integration_commit: ""
-verification_record: ""
-acceptance_record: ""
-worktree_cleanup_record: ""
+integration_commit: 8ae5682ca3830c086330d79a06831cb7e857edf5
+verification_record: "2026-12-31 Docker inspect verified small (1 CPU, 256 MiB) and tags. Hosted cgroup checks cover kernel limits on a separate launch, not sustained throttling of every preset."
+acceptance_record: "2026-12-31 Jack accepted the verified scope and limits below only at 08:31 ET."
+worktree_cleanup_record: "2026-12-31 Removed clean checkout and retained branch. git cherry confirmed e323a33 matches the recorded handoff patch."
 blocker: ""
 blocker_owner: ""
-next_action: "Review integrated source and verification limits before human acceptance."
+next_action: ""
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -43,9 +43,12 @@ Add tags and named instance types after the [0.1 scope](../release-0.1.md) in MC
 Requires [MC-029](MC-029-launch-configuration.md) to be done. Preserve the existing API and authorization behaviour.
 
 ## Acceptance criteria
-- [ ] Unknown or conflicting types fail validation. Existing raw requests still work.
-- [ ] Round-trip tags and verify effective labels and resource limits on Docker.
-- [ ] Record verification commands and results.
+
+Checks apply only within the limits recorded under Integration and acceptance.
+
+- [x] Unknown or conflicting types fail validation. Existing raw requests still work.
+- [x] Round-trip tags and verify effective labels and resource limits on Docker.
+- [x] Record verification commands and results.
 
 ## Assignment
 See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
@@ -57,4 +60,6 @@ None.
 137 focused tests passed. Docker inspect confirmed the small preset of 1 CPU and 256 MiB and a namespaced role label. The cloud daemon has no cgroup driver, so runtime throttling remains unverified. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
-Pending.
+2026-12-31 · Jack accepted the verified scope and limits below only at 08:31 ET. Source integrated in #89. Docker inspect verified small (1 CPU, 256 MiB) and tags. Hosted cgroup checks cover kernel limits on a separate launch, not sustained throttling of every preset.
+
+Removed clean checkout and retained branch. git cherry confirmed e323a33 matches the recorded handoff patch.

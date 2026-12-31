@@ -1,7 +1,7 @@
 ---
 type: task
 id: MC-014
-status: review
+status: done
 priority: P2
 owner: coordinator
 assigned_to: mc014
@@ -14,13 +14,13 @@ base_commit: 35cd030ae31f5119285039c37bcd387265a86cd9
 worktree: /workspace/mc014
 handoff_commit: 0989fecb5da0f43a6bda1fcbd79ffaf06512d6a5
 handoff_record: "2026-12-31 Three backend tests and live Docker checks passed for direct denial, an explicit directed TCP grant, revocation, refused in-use deletion and bridge cleanup. No public ports."
-integration_commit: ""
-verification_record: ""
-acceptance_record: ""
-worktree_cleanup_record: ""
+integration_commit: 8ae5682ca3830c086330d79a06831cb7e857edf5
+verification_record: "2026-12-31 Docker tests covered default denial, directed TCP relay grants, revocation and in-use refusal. Only opted-in private endpoints are covered. No stable replacement DNS or reboot qualification."
+acceptance_record: "2026-12-31 Jack accepted the verified scope and limits below only at 08:31 ET."
+worktree_cleanup_record: "2026-12-31 Removed clean checkout and retained branch. git cherry confirmed ac1a35d matches the recorded handoff patch."
 blocker: ""
 blocker_owner: ""
-next_action: "Review integrated source and verification limits before human acceptance."
+next_action: ""
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11
@@ -44,10 +44,13 @@ Requires MC-009 to be done.
 State authorization actions per [the authorization design](../authz-design.md) and be explicit about what is enforced versus advisory.
 
 ## Acceptance criteria
-- [ ] Instances in one network can reach each other; instances in separate networks cannot.
-- [ ] Deleting a network with attached instances is refused.
-- [ ] Design notes list unsupported VPC concepts.
-- [ ] Verification requested/required by the assignment, with evidence reported.
+
+Checks apply only within the limits recorded under Integration and acceptance.
+
+- [x] Instances in a private network communicated only through an explicit directed TCP grant. Direct peer traffic was denied.
+- [x] Deleting a network with attached instances is refused.
+- [x] Design notes list unsupported VPC concepts.
+- [x] Verification requested/required by the assignment, with evidence reported.
 
 ## Assignment
 See the exclusive paths and checkout above. Coordinator stages shared wiring and infrastructure tests.
@@ -59,4 +62,6 @@ None.
 Three backend tests and live Docker checks passed for direct denial, an explicit directed TCP grant, revocation, refused in-use deletion and bridge cleanup. No public ports. See [instance extensions](../instance-extensions.md) and the integrated branch codex/approved-lanes.
 
 ## Integration and acceptance
-Pending.
+2026-12-31 · Jack accepted the verified scope and limits below only at 08:31 ET. Source integrated in #89. Docker tests covered default denial, directed TCP relay grants, revocation and in-use refusal. Only opted-in private endpoints are covered. No stable replacement DNS or reboot qualification.
+
+Removed clean checkout and retained branch. git cherry confirmed ac1a35d matches the recorded handoff patch.

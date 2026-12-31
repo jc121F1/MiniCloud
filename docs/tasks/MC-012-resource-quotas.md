@@ -20,7 +20,7 @@ acceptance_record: ""
 worktree_cleanup_record: ""
 blocker: ""
 blocker_owner: ""
-next_action: "Await MC-008 completion before dispatch."
+next_action: "MC-008 accepted. Record the compute quota assignment against merged main before dispatch."
 verification_owner: coordinator
 infrastructure_slot: coordinator
 created: 2026-12-11

@@ -6,7 +6,7 @@ Jack will use MiniCloud first for his own projects on one Docker host. Once anot
 
 ## What exists today
 
-MiniCloud already has accounts, credentials, access policies and basic instance management. It can control who sees and changes an instance and reconcile instance state after disruption. The Docker backend still starts a fixed image. Running your own application from a clean installation is the first milestone.
+MiniCloud already has accounts, credentials, access policies and basic instance management. It can control who sees and changes an instance and reconcile instance state after disruption. Jack accepted the [cold-host trial](tasks/MC-035-release-trial.md) on 2026-12-31 for the isolated Ubuntu 24.04.5 amd64 guest with Docker 29.1.3 classic overlay2 and Compose 2.40.3 only. Default-store identity remains unresolved. The [board](CURRENT_WORK.md) records seven accepted cards for sizing, metrics, volumes, networking, credentials, audit and client tools. Storage limits including retained volumes and the complete 0.2 recovery trial remain open.
 
 ## Proposed releases
 
