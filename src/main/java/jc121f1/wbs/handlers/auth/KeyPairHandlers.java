@@ -19,6 +19,8 @@ public final class KeyPairHandlers {
     private final KeyPairService service;
 
     @Inject
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "Injected dependencies are shared across requests.")
     public KeyPairHandlers(KeyPairService service) {
         this.service = service;
     }

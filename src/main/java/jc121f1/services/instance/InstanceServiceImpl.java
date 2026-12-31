@@ -95,10 +95,6 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 startupDeadline, DEFAULT_SHUTDOWN_DRAIN_DEADLINE);
     }
 
-    @SuppressFBWarnings(
-            value = "EI_EXPOSE_REP2",
-            justification = "Injected service dependencies are intentionally shared."
-    )
     public InstanceServiceImpl(Clock clock, ComputeBackend computeBackend, EventBus eventBus,
                                InstanceStore instanceStore, AuthorizationService authorizationService,
                                Duration startupDeadline, Duration shutdownDrainDeadline) {
@@ -421,6 +417,9 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
     ) {
         request = LaunchValidation.resolveSize(request);
         LaunchValidation.check(request);
+        if (request.env().containsKey("MINICLOUD_PUBLIC_KEY")) {
+            throw new ValidationException("MINICLOUD_PUBLIC_KEY is reserved");
+        }
         String publicKey = null;
         if (request.volumeId() != null || request.mountPath() != null || request.networkId() != null
                 || request.keyPairId() != null) {
@@ -441,9 +440,6 @@ public class InstanceServiceImpl implements InstanceService, AutoCloseable {
                 attachments.authorizeUse(caller, AttachmentCatalog.Kind.NETWORK, request.networkId());
             }
             if (request.keyPairId() != null) {
-                if (request.env().containsKey("MINICLOUD_PUBLIC_KEY")) {
-                    throw new ValidationException("MINICLOUD_PUBLIC_KEY is reserved");
-                }
                 publicKey = keyPairs.publicKeyForLaunch(caller, request.keyPairId());
             }
         }

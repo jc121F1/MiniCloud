@@ -34,6 +34,8 @@ public final class AuditJournal implements AuthorizationAuditSink {
     private volatile boolean initialized;
 
     @Inject
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "Injected dependencies are shared across requests.")
     public AuditJournal(DynamoDbAsyncClient db, Clock clock, LoggingAuthorizationAuditSink log) {
         this.db = db;
         this.clock = clock;

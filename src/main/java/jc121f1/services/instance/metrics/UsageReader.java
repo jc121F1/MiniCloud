@@ -33,6 +33,8 @@ public final class UsageReader {
     public record Usage(Double cpuPercent, Long memoryBytes) { }
 
     @Inject
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "Injected dependencies are shared across requests.")
     public UsageReader(DockerClient docker, InstanceStore store, AuthorizationService authorization, Executor executor) {
         this.docker = docker;
         this.store = store;
@@ -63,9 +65,16 @@ public final class UsageReader {
     }
 
     private Usage sample(String id, String digest) {
+        // A rootless daemon without a cgroup driver may report the whole host to every tenant.
+        var daemon = docker.infoCmd().exec();
+        if (!java.util.Set.of("systemd", "cgroupfs").contains(daemon.getCGroupDriver())
+                || !Boolean.TRUE.equals(daemon.getMemoryLimit())) {
+            return UNAVAILABLE;
+        }
         var info = docker.inspectContainerCmd("MiniCloud-" + id).exec();
-        if (!Boolean.TRUE.equals(info.getState().getRunning())
-                || !id.equals(info.getConfig().getLabels().get(DockerComputeBackend.INSTANCE_LABEL_KEY))
+        var labels = info.getConfig().getLabels();
+        if (labels == null || !Boolean.TRUE.equals(info.getState().getRunning())
+                || !id.equals(labels.get(DockerComputeBackend.INSTANCE_LABEL_KEY))
                 || (digest != null && !digest.equals(info.getImageId()))) {
             return UNAVAILABLE;
         }
@@ -93,14 +102,17 @@ public final class UsageReader {
         var current = stats.getCpuStats();
         var previous = stats.getPreCpuStats();
         Double cpu = null;
-        if (current != null && previous != null && current.getCpuUsage() != null && previous.getCpuUsage() != null
-                && current.getCpuUsage().getTotalUsage() != null && previous.getCpuUsage().getTotalUsage() != null
-                && current.getSystemCpuUsage() != null && previous.getSystemCpuUsage() != null
-                && current.getOnlineCpus() != null && current.getOnlineCpus() > 0) {
-            long used = current.getCpuUsage().getTotalUsage() - previous.getCpuUsage().getTotalUsage();
-            long system = current.getSystemCpuUsage() - previous.getSystemCpuUsage();
-            if (system > 0 && used >= 0) {
-                cpu = 100.0 * used / system * current.getOnlineCpus();
+        if (current != null && previous != null) {
+            var after = current.getCpuUsage();
+            var before = previous.getCpuUsage();
+            Long total = after == null ? null : after.getTotalUsage();
+            Long prior = before == null ? null : before.getTotalUsage();
+            Long system = current.getSystemCpuUsage();
+            Long baseline = previous.getSystemCpuUsage();
+            Long cpus = current.getOnlineCpus();
+            if (total != null && prior != null && system != null && baseline != null && cpus != null
+                    && system > baseline && total >= prior && cpus > 0) {
+                cpu = 100.0 * (total - prior) / (system - baseline) * cpus;
             }
         }
         return new Usage(cpu, memory);

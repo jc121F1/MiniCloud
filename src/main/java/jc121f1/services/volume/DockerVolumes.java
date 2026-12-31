@@ -12,6 +12,8 @@ public final class DockerVolumes implements VolumeBackend {
     private static final String LABEL = "minicloud.volume-id";
     private final DockerClient docker;
 
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "Injected dependencies are shared across requests.")
     public DockerVolumes(DockerClient docker) {
         this.docker = docker;
     }

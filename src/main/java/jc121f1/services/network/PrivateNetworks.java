@@ -76,13 +76,15 @@ public final class PrivateNetworks {
         var workload = docker.inspectContainerCmd("MiniCloud-" + instanceId).exec();
         var links = workload.getNetworkSettings().getNetworks();
         var link = links.getOrDefault(network.getName(), links.get(network.getId()));
-        if (links.size() != 1 || !instanceId.equals(workload.getConfig().getLabels().get(DockerComputeBackend.INSTANCE_LABEL_KEY))
+        var labels = workload.getConfig().getLabels();
+        String address = link == null ? null : link.getIpAddress();
+        if (links.size() != 1 || labels == null || !instanceId.equals(labels.get(DockerComputeBackend.INSTANCE_LABEL_KEY))
                 || !Boolean.TRUE.equals(workload.getState().getRunning()) || link == null
-                || !network.getId().equals(link.getNetworkID()) || link.getIpAddress() == null
-                || link.getIpAddress().isBlank()) {
+                || !network.getId().equals(link.getNetworkID()) || address == null
+                || address.isBlank()) {
             throw new IllegalStateException("Private endpoint is not running on its dedicated bridge");
         }
-        return link.getIpAddress();
+        return address;
     }
 
     /** Returns the service DNS name on the source bridge. The destination port is unchanged. */
@@ -171,8 +173,9 @@ public final class PrivateNetworks {
     private InspectContainerResponse find(Rule rule) {
         try {
             var relay = docker.inspectContainerCmd(rule.name()).exec();
-            if (!("/" + rule.name()).equals(relay.getName())
-                    || !relay.getConfig().getLabels().entrySet().containsAll(rule.labels().entrySet())) {
+            var labels = relay.getConfig().getLabels();
+            if (labels == null || !("/" + rule.name()).equals(relay.getName())
+                    || !labels.entrySet().containsAll(rule.labels().entrySet())) {
                 throw new IllegalStateException("Private relay ownership mismatch");
             }
             return relay;

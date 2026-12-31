@@ -61,23 +61,23 @@ public record CreateInstanceRequest(@NotBlank(message = "required")
     public CreateInstanceRequest {
         // Preserve the original positive-number violations for missing raw limits.
         if (instanceType == null) {
-            cpu = cpu == null ? 0 : cpu;
-            memory = memory == null ? 0 : memory;
+            cpu = java.util.Objects.requireNonNullElse(cpu, 0);
+            memory = java.util.Objects.requireNonNullElse(memory, 0);
         }
         // Convert null elements to invalid input for validation after authorization.
         args = args == null ? List.of() : List.copyOf(args.stream()
                 .map(value -> value == null ? INVALID_STRING : value).toList());
-        env = immutableEntries(env);
-        tags = immutableEntries(tags);
+        env = Map.copyOf(normalizedEntries(env));
+        tags = Map.copyOf(normalizedEntries(tags));
     }
 
-    private static Map<String, String> immutableEntries(Map<String, String> input) {
+    private static Map<String, String> normalizedEntries(Map<String, String> input) {
         Map<String, String> entries = new LinkedHashMap<>();
         if (input != null) {
             input.forEach((key, value) -> entries.put(key == null ? INVALID_STRING : key,
                     value == null ? INVALID_STRING : value));
         }
-        return Map.copyOf(entries);
+        return entries;
     }
 
     public static class WholeNumberDeserializer extends JsonDeserializer<Integer> {

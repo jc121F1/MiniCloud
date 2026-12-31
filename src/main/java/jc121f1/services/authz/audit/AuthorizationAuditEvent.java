@@ -21,6 +21,7 @@ public record AuthorizationAuditEvent(String occurredAt, Kind kind, PrincipalRef
         IDENTITY_OPERATION
     }
 
+    @io.javalin.openapi.OpenApiName("AuditOutcome")
     public enum Outcome {
         ALLOW,
         DENY,

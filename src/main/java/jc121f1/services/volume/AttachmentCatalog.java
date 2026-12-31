@@ -52,6 +52,8 @@ public final class AttachmentCatalog {
     }
 
     @Inject
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "Injected dependencies are shared across requests.")
     public AttachmentCatalog(DynamoDbAsyncClient db, VolumeBackend volumes, AuthorizationService authorization) {
         this.db = db;
         this.volumes = volumes;
@@ -105,7 +107,7 @@ public final class AttachmentCatalog {
         manage(caller, kind);
         initialize();
         var entries = new java.util.ArrayList<Entry>();
-        Map<String, AttributeValue> cursor = Map.of();
+        Map<String, AttributeValue> cursor = null;
         do {
             var start = cursor;
             var page = db.query(q -> q.tableName(TABLE).consistentRead(true).exclusiveStartKey(start)
