@@ -8,6 +8,10 @@ import io.javalin.openapi.OpenApiParam;
 import io.javalin.openapi.OpenApiResponse;
 import jc121f1.dagger.instance.InstanceWebServiceComponent;
 import jc121f1.model.auth.AuthContext;
+import jc121f1.model.authz.ResourceReference;
+import jc121f1.services.instance.authorization.InstanceAction;
+import jc121f1.services.instance.authorization.InstanceResourceType;
+import jc121f1.services.instance.store.nosql.DynamoDbInstanceStore.Quotas;
 import jc121f1.services.authz.audit.AuthorizationAuditEvent;
 import jc121f1.services.instance.exceptions.ResourceNotFoundException;
 import jc121f1.services.instance.exceptions.ValidationException;
@@ -47,6 +51,17 @@ public final class ResourceHandlers {
             throw new ValidationException("Expected two distinct endpoints and a TCP port");
         }
         return Integer.parseInt(value);
+    }
+
+    @OpenApi(operationId = "quotas", path = "/v1/quotas", methods = HttpMethod.GET,
+            responses = @OpenApiResponse(status = "200", content = @OpenApiContent(from = Quotas.class)))
+    public void quotas(Context ctx) {
+        empty(ctx);
+        var caller = AuthContext.require(ctx);
+        var account = caller.accountId();
+        component.authorization().authorize(caller, InstanceAction.LIST,
+                ResourceReference.of(InstanceAction.LIST.service(), account, InstanceResourceType.ACCOUNT, account));
+        ctx.header("Cache-Control", "no-store").json(component.initializableInstanceStore().quotas(account));
     }
 
     @OpenApi(operationId = "audit", path = "/v1/audit", methods = HttpMethod.GET,

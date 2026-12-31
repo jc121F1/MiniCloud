@@ -5,6 +5,7 @@ import io.javalin.http.Handler;
 import io.javalin.http.HandlerType;
 import io.javalin.http.HttpResponseException;
 import jc121f1.common.validation.FieldViolation;
+import jc121f1.services.instance.quota.QuotaExceededException;
 import jc121f1.wbs.exceptions.MiniCloudExceptionMapper;
 import jc121f1.wbs.exceptions.customererrors.CustomerFacingError;
 import jc121f1.wbs.exceptions.customererrors.ValidationError;
@@ -52,7 +53,8 @@ public final class InstanceV1Errors {
             case 401 -> "Invalid credentials";
             case 403 -> "Access denied";
             case 404 -> "Instance not found";
-            case 409 -> TOKEN_CONFLICT.equals(error.getMessage()) ? TOKEN_CONFLICT
+            case 409 -> TOKEN_CONFLICT.equals(error.getMessage()) || QuotaExceededException.MESSAGE.equals(error.getMessage())
+                    ? error.getMessage()
                     : "Instance operation conflicts with the current configuration or state";
             case 500 -> "We cannot confirm the result of this request.";
             default -> error.getMessage();
@@ -70,7 +72,8 @@ public final class InstanceV1Errors {
             case 401 -> "Sign in again.";
             case 403 -> "Check permissions with the account owner.";
             case 404 -> "Check the instance ID and account.";
-            case 409 -> TOKEN_CONFLICT.equals(message)
+            case 409 -> QuotaExceededException.MESSAGE.equals(message) ? "Check account quotas before retrying."
+                    : TOKEN_CONFLICT.equals(message)
                     ? "Use the original parameters with this clientToken."
                     : "Check existing instances, state and port reservations before retrying.";
             case 413 -> "Reduce the request size.";
