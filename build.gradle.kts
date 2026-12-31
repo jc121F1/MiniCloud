@@ -58,7 +58,7 @@ dependencies {
     implementation("software.amazon.awssdk:dynamodb")
     implementation("software.amazon.awssdk:dynamodb-enhanced")
     implementation("org.bouncycastle:bcpkix-jdk18on:1.86")
-    implementation(platform("io.netty:netty-bom:4.2.18.Final"))
+    implementation(platform("io.netty:netty-bom:4.2.22.Final"))
     runtimeOnly("ch.qos.logback:logback-classic:1.6.3")
 
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
