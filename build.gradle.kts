@@ -38,7 +38,7 @@ checkstyle {
 
 val mockitoAgent = configurations.create("mockitoAgent")
 dependencies {
-    val javalinVersion = "7.2.4"
+    val javalinVersion = "7.3.0"
 
     implementation("io.javalin:javalin:$javalinVersion")
     implementation("io.javalin.community.openapi:javalin-openapi-plugin:$javalinVersion")
